@@ -10,6 +10,7 @@ import '../../../../core/services/transfer_ad_gate.dart';
 import '../../data/crypto/lan_crypto.dart';
 import '../../data/discovery/lan_discovery.dart';
 import '../../data/discovery/lan_discovery_service.dart';
+import '../../data/discovery/lan_manual_address.dart';
 import '../../data/discovery/lan_mdns.dart';
 import '../../data/discovery/lan_mdns_service.dart';
 import '../../data/protocol/lan_messages.dart';
@@ -205,6 +206,15 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     }
   }
 
+  Future<void> selectManualPeer(LanEndpoint endpoint) => selectPeer(
+    NearbyPeer(
+      id: 'manual:${endpoint.authority}',
+      name: endpoint.authority,
+      address: endpoint.host,
+      port: endpoint.port,
+    ),
+  );
+
   Future<void> selectPeer(NearbyPeer peer) async {
     if (state.phase == NearbySendPhase.pairing ||
         state.phase == NearbySendPhase.preparing ||
@@ -234,8 +244,8 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     }
 
     try {
-      await _ensureDiscovery();
-      final identity = _identity!;
+      final identity = await _ensureIdentity();
+      if (_cancelled) return;
       final prepared = await LanTransferPreparer.prepare(
         transferId: _randomBytes(16),
         sources: _sources,
@@ -348,6 +358,16 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     state = const NearbySendState();
   }
 
+  /// Returns to the peer step without reopening the file picker.
+  void tryAnotherDevice() {
+    if (_sources.isEmpty) return;
+    state = NearbySendState(
+      phase: NearbySendPhase.picked,
+      files: state.files,
+      peers: state.peers,
+    );
+  }
+
   Future<bool> _confirmCode(String code, LanPeerInfo receiver) {
     _codeDecision = Completer<bool>();
     state = state.copyWith(
@@ -373,10 +393,17 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     return allowed;
   }
 
-  Future<void> _ensureDiscovery() async {
-    if (_discovery != null) return;
+  Future<LanIdentity> _ensureIdentity() async {
+    final existing = _identity;
+    if (existing != null) return existing;
     final identity = await ref.read(lanIdentityStoreProvider).loadOrCreate();
     _identity = identity;
+    return identity;
+  }
+
+  Future<void> _ensureDiscovery() async {
+    if (_discovery != null) return;
+    final identity = await _ensureIdentity();
     final platform = ref.read(lanPlatformProvider);
     final deviceName = _deviceName(identity);
     final discovery = LanDiscoveryService(
