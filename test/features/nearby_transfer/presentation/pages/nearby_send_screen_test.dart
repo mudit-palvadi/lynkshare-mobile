@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:client/core/theme/app_theme.dart';
+import 'package:client/features/nearby_transfer/data/discovery/lan_manual_address.dart';
 import 'package:client/features/nearby_transfer/data/storage/lan_file_source.dart';
 import 'package:client/features/nearby_transfer/data/transport/lan_transfer_engine.dart';
 import 'package:client/features/nearby_transfer/presentation/pages/nearby_send_screen.dart';
@@ -14,6 +15,7 @@ class FakeNearbySendNotifier extends NearbySendNotifier {
 
   final NearbySendState initial;
   NearbyPeer? selected;
+  LanEndpoint? manual;
   bool accepted = false;
   bool rejected = false;
 
@@ -29,6 +31,11 @@ class FakeNearbySendNotifier extends NearbySendNotifier {
   @override
   Future<void> selectPeer(NearbyPeer peer) async {
     selected = peer;
+  }
+
+  @override
+  Future<void> selectManualPeer(LanEndpoint endpoint) async {
+    manual = endpoint;
   }
 
   @override
@@ -149,6 +156,62 @@ void main() {
     expect(find.text('Files sent'), findsOneWidget);
     expect(find.textContaining('delivered and verified'), findsOneWidget);
     expect(find.text('note.txt'), findsOneWidget);
+  });
+
+  testWidgets('connects to a manually entered address', (tester) async {
+    final notifier = await pumpScreen(
+      tester,
+      const NearbySendState(
+        phase: NearbySendPhase.picked,
+        files: [
+          LanSafFile(
+            uri: 'content://note',
+            name: 'note.txt',
+            size: 120,
+            mime: 'text/plain',
+          ),
+        ],
+      ),
+    );
+
+    await tester.tap(find.text('Enter address'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter receiver address'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'not an address');
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    expect(find.text('Use an address like 192.168.1.5:45454.'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '192.168.1.5:45454');
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+
+    expect(notifier.manual?.authority, '192.168.1.5:45454');
+  });
+
+  testWidgets('offers another device after a failure with files', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      const NearbySendState(
+        phase: NearbySendPhase.failed,
+        files: [
+          LanSafFile(
+            uri: 'content://note',
+            name: 'note.txt',
+            size: 120,
+            mime: 'text/plain',
+          ),
+        ],
+        errorMessage: 'Connection lost.',
+      ),
+    );
+
+    expect(find.text('Connection lost.'), findsOneWidget);
+    expect(find.text('Try another device'), findsOneWidget);
+    expect(find.text('Choose files again'), findsOneWidget);
   });
 
   testWidgets('offers a way out after a failure', (tester) async {

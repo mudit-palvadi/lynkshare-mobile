@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/file_size_formatter.dart';
+import '../../data/discovery/lan_manual_address.dart';
 import '../providers/nearby_send_notifier.dart';
 
 class NearbySendScreen extends ConsumerWidget {
@@ -119,6 +120,12 @@ class _Picked extends ConsumerWidget {
           label: Text(
             state.peers.isEmpty ? 'Find nearby devices' : 'Scan again',
           ),
+        ),
+        const SizedBox(height: 4),
+        TextButton.icon(
+          onPressed: () => _enterManualAddress(context, ref),
+          icon: const Icon(Icons.keyboard_rounded),
+          label: const Text('Enter address'),
         ),
       ],
     );
@@ -442,19 +449,110 @@ class _Failed extends ConsumerWidget {
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 24),
-        ElevatedButton(
-          onPressed: () async {
-            final notifier = ref.read(nearbySendProvider.notifier);
-            await notifier.reset();
-            await notifier.pickFiles();
-          },
-          child: const Text('Choose files again'),
-        ),
+        if (state.files.isNotEmpty) ...[
+          ElevatedButton(
+            onPressed: () =>
+                ref.read(nearbySendProvider.notifier).tryAnotherDevice(),
+            child: const Text('Try another device'),
+          ),
+          const SizedBox(height: 10),
+          TextButton(
+            onPressed: () async {
+              final notifier = ref.read(nearbySendProvider.notifier);
+              await notifier.reset();
+              await notifier.pickFiles();
+            },
+            child: const Text('Choose files again'),
+          ),
+        ] else
+          ElevatedButton(
+            onPressed: () async {
+              final notifier = ref.read(nearbySendProvider.notifier);
+              await notifier.reset();
+              await notifier.pickFiles();
+            },
+            child: const Text('Choose files again'),
+          ),
         const SizedBox(height: 10),
         OutlinedButton(
           onPressed: () => context.go('/home'),
           child: const Text('Back to Home'),
         ),
+      ],
+    );
+  }
+}
+
+Future<void> _enterManualAddress(BuildContext context, WidgetRef ref) async {
+  final endpoint = await showDialog<LanEndpoint>(
+    context: context,
+    builder: (context) => const _ManualAddressDialog(),
+  );
+  if (endpoint == null) return;
+  await ref.read(nearbySendProvider.notifier).selectManualPeer(endpoint);
+}
+
+class _ManualAddressDialog extends StatefulWidget {
+  const _ManualAddressDialog();
+
+  @override
+  State<_ManualAddressDialog> createState() => _ManualAddressDialogState();
+}
+
+class _ManualAddressDialogState extends State<_ManualAddressDialog> {
+  final _controller = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final endpoint = LanAddressParser.parse(_controller.text.trim());
+    if (endpoint == null) {
+      setState(() {
+        _error = 'Use an address like 192.168.1.5:45454.';
+      });
+      return;
+    }
+    Navigator.of(context).pop(endpoint);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Enter receiver address'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'The receiver shows this on the Receive nearby screen when '
+            'discovery is unavailable.',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              labelText: 'Address',
+              hintText: '192.168.1.5:45454',
+              errorText: _error,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(onPressed: _submit, child: const Text('Connect')),
       ],
     );
   }

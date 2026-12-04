@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../data/discovery/lan_discovery_service.dart';
+import '../../data/discovery/lan_local_addresses.dart';
 import '../../data/discovery/lan_mdns_service.dart';
 import '../../data/discovery/lan_platform_service.dart';
 import '../../data/protocol/lan_manifest.dart';
@@ -27,6 +28,33 @@ final lanIdentityStoreProvider = Provider<LanIdentityStore>(
 final lanCheckpointRootProvider = FutureProvider<Directory>((ref) async {
   final dir = await getApplicationSupportDirectory();
   return Directory('${dir.path}/lynk_lan_sessions');
+});
+
+/// Best-effort IPv4 addresses shown to the user for the manual fallback.
+final lanLocalAddressesProvider = FutureProvider.autoDispose<List<String>>((
+  ref,
+) async {
+  try {
+    final interfaces = await NetworkInterface.list(
+      type: InternetAddressType.IPv4,
+      includeLoopback: false,
+    );
+    final lan = <InternetAddress>[];
+    final other = <InternetAddress>[];
+    for (final interface in interfaces) {
+      if (LanLocalAddresses.isVpnInterface(interface.name)) continue;
+      final target = LanLocalAddresses.isLanInterface(interface.name)
+          ? lan
+          : other;
+      target.addAll(interface.addresses);
+    }
+    return [
+      ...LanLocalAddresses.preferred(lan),
+      ...LanLocalAddresses.preferred(other),
+    ];
+  } catch (_) {
+    return const [];
+  }
 });
 
 final lanPlatformProvider = Provider<LanPlatform>(
@@ -65,6 +93,7 @@ class NearbyReceiveState extends Equatable {
   const NearbyReceiveState({
     this.phase = NearbyReceivePhase.idle,
     this.deviceName,
+    this.connectionAddress,
     this.peerName,
     this.pairingCode,
     this.offer,
@@ -75,6 +104,7 @@ class NearbyReceiveState extends Equatable {
 
   final NearbyReceivePhase phase;
   final String? deviceName;
+  final String? connectionAddress;
   final String? peerName;
   final String? pairingCode;
   final LanOffer? offer;
@@ -85,6 +115,7 @@ class NearbyReceiveState extends Equatable {
   NearbyReceiveState copyWith({
     NearbyReceivePhase? phase,
     String? deviceName,
+    String? connectionAddress,
     String? peerName,
     String? pairingCode,
     LanOffer? offer,
@@ -94,6 +125,7 @@ class NearbyReceiveState extends Equatable {
   }) => NearbyReceiveState(
     phase: phase ?? this.phase,
     deviceName: deviceName ?? this.deviceName,
+    connectionAddress: connectionAddress ?? this.connectionAddress,
     peerName: peerName ?? this.peerName,
     pairingCode: pairingCode ?? this.pairingCode,
     offer: offer ?? this.offer,
@@ -106,6 +138,7 @@ class NearbyReceiveState extends Equatable {
   List<Object?> get props => [
     phase,
     deviceName,
+    connectionAddress,
     peerName,
     pairingCode,
     offer,
@@ -162,6 +195,14 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         return;
       }
       _server = server;
+      final addresses = await ref.read(lanLocalAddressesProvider.future);
+      if (_cancelled) return;
+      final connectionAddress = addresses.isEmpty
+          ? null
+          : addresses
+                .take(3)
+                .map((address) => '$address:${server.port}')
+                .join('\n');
       final platform = ref.read(lanPlatformProvider);
       final discovery = LanDiscoveryService(
         transport: UdpLanDiscoveryTransport(),
@@ -194,6 +235,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       state = NearbyReceiveState(
         phase: NearbyReceivePhase.waiting,
         deviceName: deviceName,
+        connectionAddress: connectionAddress,
       );
       unawaited(_acceptLoop(store));
     } catch (e) {
