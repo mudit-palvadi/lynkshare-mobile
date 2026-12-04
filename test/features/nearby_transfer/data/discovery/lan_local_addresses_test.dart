@@ -29,6 +29,15 @@ void main() {
     expect(result, ['192.168.43.1', '10.0.0.9', '172.20.0.4', '8.8.8.8']);
   });
 
+  test('classifies VPN, Wi-Fi and hotspot interface names', () {
+    expect(LanLocalAddresses.isVpnInterface('tun0'), isTrue);
+    expect(LanLocalAddresses.isVpnInterface('ppp0'), isTrue);
+    expect(LanLocalAddresses.isVpnInterface('wlan0'), isFalse);
+    expect(LanLocalAddresses.isLanInterface('wlan0'), isTrue);
+    expect(LanLocalAddresses.isLanInterface('ap0'), isTrue);
+    expect(LanLocalAddresses.isLanInterface('rmnet_data0'), isFalse);
+  });
+
   test('ignores IPv6 addresses for the manual fallback', () {
     final result = LanLocalAddresses.preferred([
       InternetAddress('fe80::1', type: InternetAddressType.IPv6),

@@ -4,6 +4,26 @@ import 'dart:io';
 class LanLocalAddresses {
   LanLocalAddresses._();
 
+  /// VPN interfaces are not reachable from another phone on the LAN.
+  static bool isVpnInterface(String name) {
+    final value = name.toLowerCase();
+    return value.startsWith('tun') ||
+        value.startsWith('tap') ||
+        value.startsWith('ppp') ||
+        value.startsWith('wg') ||
+        value.contains('vpn');
+  }
+
+  /// Wi-Fi, hotspot and Ethernet interfaces are the likely LAN path.
+  static bool isLanInterface(String name) {
+    final value = name.toLowerCase();
+    return value.startsWith('wlan') ||
+        value.startsWith('swlan') ||
+        value.startsWith('ap') ||
+        value.startsWith('p2p') ||
+        value.startsWith('eth');
+  }
+
   /// Removes loopback, link-local and duplicate addresses, then puts private
   /// LAN ranges first. The receiver may have a VPN or cellular interface too,
   /// so the first entry is a best effort, not a guarantee.

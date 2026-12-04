@@ -39,9 +39,19 @@ final lanLocalAddressesProvider = FutureProvider.autoDispose<List<String>>((
       type: InternetAddressType.IPv4,
       includeLoopback: false,
     );
-    return LanLocalAddresses.preferred(
-      interfaces.expand((interface) => interface.addresses),
-    );
+    final lan = <InternetAddress>[];
+    final other = <InternetAddress>[];
+    for (final interface in interfaces) {
+      if (LanLocalAddresses.isVpnInterface(interface.name)) continue;
+      final target = LanLocalAddresses.isLanInterface(interface.name)
+          ? lan
+          : other;
+      target.addAll(interface.addresses);
+    }
+    return [
+      ...LanLocalAddresses.preferred(lan),
+      ...LanLocalAddresses.preferred(other),
+    ];
   } catch (_) {
     return const [];
   }
