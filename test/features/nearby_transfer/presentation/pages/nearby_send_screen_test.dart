@@ -18,6 +18,7 @@ class FakeNearbySendNotifier extends NearbySendNotifier {
   LanEndpoint? manual;
   bool accepted = false;
   bool rejected = false;
+  bool trustRequested = false;
 
   @override
   NearbySendState build() => initial;
@@ -46,6 +47,11 @@ class FakeNearbySendNotifier extends NearbySendNotifier {
   @override
   void rejectCode() {
     rejected = true;
+  }
+
+  @override
+  Future<void> trustPeer() async {
+    trustRequested = true;
   }
 }
 
@@ -94,6 +100,7 @@ void main() {
             name: 'Pixel 8',
             address: '192.168.1.8',
             port: 45454,
+            isTrusted: true,
           ),
         ],
       ),
@@ -101,6 +108,7 @@ void main() {
 
     expect(find.text('note.txt'), findsOneWidget);
     expect(find.text('Pixel 8'), findsOneWidget);
+    expect(find.text('Trusted device - tap to send'), findsOneWidget);
 
     await tester.tap(find.text('Pixel 8'));
     await tester.pump();
@@ -132,8 +140,10 @@ void main() {
     expect(notifier.accepted, isTrue);
   });
 
-  testWidgets('shows the completion receipt', (tester) async {
-    await pumpScreen(
+  testWidgets('shows the completion receipt and trusts the device', (
+    tester,
+  ) async {
+    final notifier = await pumpScreen(
       tester,
       NearbySendState(
         phase: NearbySendPhase.completed,
@@ -145,6 +155,12 @@ void main() {
             mime: 'text/plain',
           ),
         ],
+        selectedPeer: const NearbyPeer(
+          id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          name: 'Pixel 8',
+          address: '192.168.1.8',
+          port: 45454,
+        ),
         result: LanSendResult(
           fileCount: 1,
           totalBytes: 120,
@@ -156,6 +172,32 @@ void main() {
     expect(find.text('Files sent'), findsOneWidget);
     expect(find.textContaining('delivered and verified'), findsOneWidget);
     expect(find.text('note.txt'), findsOneWidget);
+    expect(find.text('Trust Pixel 8?'), findsOneWidget);
+
+    await tester.tap(find.text('Trust this device'));
+    await tester.pump();
+    expect(notifier.trustRequested, isTrue);
+  });
+
+  testWidgets('shows a trusted device on the completion receipt', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      const NearbySendState(
+        phase: NearbySendPhase.completed,
+        selectedPeer: NearbyPeer(
+          id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          name: 'Pixel 8',
+          address: '192.168.1.8',
+          port: 45454,
+          isTrusted: true,
+        ),
+        peerTrusted: true,
+      ),
+    );
+
+    expect(find.text('Pixel 8 is a trusted device.'), findsOneWidget);
   });
 
   testWidgets('connects to a manually entered address', (tester) async {

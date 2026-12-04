@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/file_size_formatter.dart';
 import '../providers/nearby_receive_notifier.dart';
+import '../widgets/trust_peer_card.dart';
 
 class NearbyReceiveScreen extends ConsumerStatefulWidget {
   const NearbyReceiveScreen({super.key});
@@ -297,13 +298,13 @@ class _Transferring extends ConsumerWidget {
   }
 }
 
-class _Completed extends StatelessWidget {
+class _Completed extends ConsumerWidget {
   const _Completed({required this.state});
 
   final NearbyReceiveState state;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = AppTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -327,6 +328,14 @@ class _Completed extends StatelessWidget {
             leading: const Icon(Icons.check_rounded),
             title: Text(file.savedName),
           ),
+        if (state.peerId != null && state.peerName != null) ...[
+          const SizedBox(height: 8),
+          TrustPeerCard(
+            name: state.peerName!,
+            trusted: state.peerTrusted,
+            onTrust: () => ref.read(nearbyReceiveProvider.notifier).trustPeer(),
+          ),
+        ],
         const SizedBox(height: 20),
         ElevatedButton(
           onPressed: () => context.go('/home'),

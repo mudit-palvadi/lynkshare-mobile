@@ -10,22 +10,28 @@ class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
   FakeNearbyReceiveNotifier(this.initial);
 
   final NearbyReceiveState initial;
+  bool trustRequested = false;
 
   @override
   NearbyReceiveState build() => initial;
 
   @override
   Future<void> start() async {}
+
+  @override
+  Future<void> trustPeer() async {
+    trustRequested = true;
+  }
 }
 
-Future<void> pumpScreen(WidgetTester tester, NearbyReceiveState state) async {
+Future<FakeNearbyReceiveNotifier> pumpScreen(
+  WidgetTester tester,
+  NearbyReceiveState state,
+) async {
+  final notifier = FakeNearbyReceiveNotifier(state);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [
-        nearbyReceiveProvider.overrideWith(
-          () => FakeNearbyReceiveNotifier(state),
-        ),
-      ],
+      overrides: [nearbyReceiveProvider.overrideWith(() => notifier)],
       child: MaterialApp(
         theme: AppTheme.lightTheme,
         home: const NearbyReceiveScreen(),
@@ -33,6 +39,7 @@ Future<void> pumpScreen(WidgetTester tester, NearbyReceiveState state) async {
     ),
   );
   await tester.pump();
+  return notifier;
 }
 
 void main() {
@@ -76,11 +83,15 @@ void main() {
     expect(find.text('Waiting for the sender to confirm'), findsOneWidget);
   });
 
-  testWidgets('shows the completion receipt', (tester) async {
-    await pumpScreen(
+  testWidgets('shows the completion receipt and trusts the sender', (
+    tester,
+  ) async {
+    final notifier = await pumpScreen(
       tester,
       const NearbyReceiveState(
         phase: NearbyReceivePhase.completed,
+        peerId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        peerName: 'Pixel 8',
         published: [
           LanPublishedFile(
             uri: 'file:///received/note.txt',
@@ -93,6 +104,27 @@ void main() {
     expect(find.text('Transfer completed successfully'), findsOneWidget);
     expect(find.text('All files were received and verified.'), findsOneWidget);
     expect(find.text('note.txt'), findsOneWidget);
+    expect(find.text('Trust Pixel 8?'), findsOneWidget);
+
+    await tester.tap(find.text('Trust this device'));
+    await tester.pump();
+    expect(notifier.trustRequested, isTrue);
+  });
+
+  testWidgets('shows a trusted sender on the completion receipt', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      const NearbyReceiveState(
+        phase: NearbyReceivePhase.completed,
+        peerId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        peerName: 'Pixel 8',
+        peerTrusted: true,
+      ),
+    );
+
+    expect(find.text('Pixel 8 is a trusted device.'), findsOneWidget);
   });
 
   testWidgets('shows a retry on failure', (tester) async {

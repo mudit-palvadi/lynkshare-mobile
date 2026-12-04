@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:equatable/equatable.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,7 @@ import '../../data/storage/lan_file_publisher.dart';
 import '../../data/storage/lan_free_space_service.dart';
 import '../../data/storage/lan_identity_store.dart';
 import '../../data/storage/lan_space_preflight.dart';
+import '../../data/storage/lan_trusted_device_store.dart';
 import '../../data/transport/lan_foreground_service.dart';
 import '../../data/transport/lan_secure_channel.dart';
 import '../../data/transport/lan_server.dart';
@@ -29,6 +31,10 @@ final lanCheckpointRootProvider = FutureProvider<Directory>((ref) async {
   final dir = await getApplicationSupportDirectory();
   return Directory('${dir.path}/lynk_lan_sessions');
 });
+
+final lanTrustedDeviceStoreProvider = Provider<LanTrustedDeviceStore>(
+  (ref) => LanTrustedDeviceStore(),
+);
 
 /// Best-effort IPv4 addresses shown to the user for the manual fallback.
 final lanLocalAddressesProvider = FutureProvider.autoDispose<List<String>>((
@@ -94,43 +100,51 @@ class NearbyReceiveState extends Equatable {
     this.phase = NearbyReceivePhase.idle,
     this.deviceName,
     this.connectionAddress,
+    this.peerId,
     this.peerName,
     this.pairingCode,
     this.offer,
     this.progress = 0,
     this.published = const [],
+    this.peerTrusted = false,
     this.errorMessage,
   });
 
   final NearbyReceivePhase phase;
   final String? deviceName;
   final String? connectionAddress;
+  final String? peerId;
   final String? peerName;
   final String? pairingCode;
   final LanOffer? offer;
   final double progress;
   final List<LanPublishedFile> published;
+  final bool peerTrusted;
   final String? errorMessage;
 
   NearbyReceiveState copyWith({
     NearbyReceivePhase? phase,
     String? deviceName,
     String? connectionAddress,
+    String? peerId,
     String? peerName,
     String? pairingCode,
     LanOffer? offer,
     double? progress,
     List<LanPublishedFile>? published,
+    bool? peerTrusted,
     String? errorMessage,
   }) => NearbyReceiveState(
     phase: phase ?? this.phase,
     deviceName: deviceName ?? this.deviceName,
     connectionAddress: connectionAddress ?? this.connectionAddress,
+    peerId: peerId ?? this.peerId,
     peerName: peerName ?? this.peerName,
     pairingCode: pairingCode ?? this.pairingCode,
     offer: offer ?? this.offer,
     progress: progress ?? this.progress,
     published: published ?? this.published,
+    peerTrusted: peerTrusted ?? this.peerTrusted,
     errorMessage: errorMessage ?? this.errorMessage,
   );
 
@@ -139,11 +153,13 @@ class NearbyReceiveState extends Equatable {
     phase,
     deviceName,
     connectionAddress,
+    peerId,
     peerName,
     pairingCode,
     offer,
     progress,
     published,
+    peerTrusted,
     errorMessage,
   ];
 }
@@ -155,6 +171,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   LanSecureChannel? _channel;
   LanTransferForegroundService? _foreground;
   Completer<bool>? _offerDecision;
+  Uint8List? _peerKey;
   bool _cancelled = false;
   bool _started = false;
 
@@ -171,6 +188,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     if (_started) return;
     _started = true;
     _cancelled = false;
+    _peerKey = null;
     state = const NearbyReceiveState(phase: NearbyReceivePhase.starting);
     try {
       final identity = await ref.read(lanIdentityStoreProvider).loadOrCreate();
@@ -286,6 +304,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     try {
       final channel = await _server!.accept();
       _channel = channel;
+      _peerKey = channel.peerKey;
       final peerId = channel.peerId;
       if (peerId == null) {
         throw LanProtocolException(
@@ -303,7 +322,12 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       final result = await receiver.run(
         onOffer: (offer) {
           _offerDecision = Completer<bool>();
-          state = state.copyWith(phase: NearbyReceivePhase.offer, offer: offer);
+          state = state.copyWith(
+            phase: NearbyReceivePhase.offer,
+            offer: offer,
+            peerId: peerId,
+            peerName: channel.peerName,
+          );
           return _offerDecision!.future;
         },
         onProgress: (progress) {
@@ -324,10 +348,25 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
           );
         },
       );
+      var trusted = false;
+      final key = _peerKey;
+      if (key != null) {
+        try {
+          trusted = await ref
+              .read(lanTrustedDeviceStoreProvider)
+              .isTrusted(peerId, key);
+        } catch (_) {
+          // Trust is a convenience; never fail a completed transfer over it.
+        }
+      }
+      if (_cancelled) return;
       state = state.copyWith(
         phase: NearbyReceivePhase.completed,
         progress: 1,
         published: result.published,
+        peerId: peerId,
+        peerName: channel.peerName,
+        peerTrusted: trusted,
         errorMessage: null,
       );
     } catch (e) {
@@ -342,6 +381,23 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       await _stopAdvertising();
       _started = false;
     }
+  }
+
+  Future<void> trustPeer() async {
+    final peerId = state.peerId;
+    final key = _peerKey;
+    if (peerId == null || key == null) return;
+    final name = state.peerName;
+    if (name == null) return;
+    try {
+      await ref
+          .read(lanTrustedDeviceStoreProvider)
+          .trust(id: peerId, name: name, ik: key);
+    } catch (_) {
+      return;
+    }
+    if (!ref.mounted) return;
+    state = state.copyWith(peerTrusted: true);
   }
 
   Future<void> _stopAdvertising() async {
@@ -359,6 +415,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     await _stopAdvertising();
     await _foreground?.stop();
     _foreground = null;
+    _peerKey = null;
     _started = false;
   }
 
