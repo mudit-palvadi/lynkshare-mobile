@@ -21,6 +21,9 @@ import '../../data/transport/lan_secure_channel.dart';
 import '../../data/transport/lan_server.dart';
 import '../../data/transport/lan_transfer_engine.dart';
 import '../../data/transport/lan_transfer_preparer.dart';
+import '../../../recent_transfers/data/models/recent_transfer_record_model.dart';
+import '../../../recent_transfers/domain/entities/recent_transfer_record.dart';
+import '../../../recent_transfers/presentation/providers/recent_transfers_notifier.dart';
 import 'nearby_receive_notifier.dart';
 
 final lanSafPickerProvider = Provider<LanSafPicker>(
@@ -475,6 +478,32 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       result: result,
       peerTrusted: trusted,
     );
+    unawaited(_recordSent(prepared, result, resolvedName));
+  }
+
+  Future<void> _recordSent(
+    PreparedLanTransfer prepared,
+    LanSendResult result,
+    String peerName,
+  ) async {
+    try {
+      await ref
+          .read(recentTransfersProvider.notifier)
+          .addRecord(
+            RecentTransferRecordModel(
+              id: LanCodec.hex(prepared.offer.transferId),
+              type: RecentTransferType.sent,
+              fileNames: [for (final file in prepared.offer.files) file.name],
+              totalSize: result.totalBytes,
+              timestamp: DateTime.now(),
+              status: 'completed',
+              peerName: peerName,
+              channel: 'nearby',
+            ),
+          );
+    } catch (_) {
+      // History is best-effort; never fail a completed transfer over it.
+    }
   }
 
   void _handleTransferError(Object error) {
