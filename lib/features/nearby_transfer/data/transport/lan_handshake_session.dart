@@ -43,6 +43,13 @@ class LanHandshakeInitiator {
     try {
       channel.sendFrame(LanMessageCodec.encode(hello));
       final ack = await _next(iterator);
+      if (ack is LanError) {
+        throw LanProtocolException(
+          ack.code,
+          ack.message,
+          retryable: ack.retryable,
+        );
+      }
       if (ack is! LanHelloAck) {
         throw LanProtocolException(
           LanErrorCode.protocol,
@@ -125,6 +132,7 @@ class LanHandshakeResponder {
     String? code,
     Uint8List? qrSecret,
     Uint8List? pinnedSenderIdentityKey,
+    Future<Uint8List?> Function(LanPeerInfo sender)? pinnedSenderKeyFor,
     LanEphemeralKeyPair? ephemeralKeyPair,
     Uint8List? nonce,
     Uint8List? pairingSalt,
@@ -140,6 +148,40 @@ class LanHandshakeResponder {
         );
       }
       final mode = hello.mode;
+      Uint8List? resolvedSenderKey = pinnedSenderIdentityKey;
+      if (mode == LanPairingMode.trusted) {
+        resolvedSenderKey ??= await pinnedSenderKeyFor?.call(hello.from);
+        if (resolvedSenderKey == null) {
+          channel.sendFrame(
+            LanMessageCodec.encode(
+              const LanError(
+                code: LanErrorCode.trustRequired,
+                message: 'This sender is not trusted on this receiver.',
+                retryable: true,
+              ),
+            ),
+          );
+          throw LanProtocolException(
+            LanErrorCode.trustRequired,
+            'The sender is not pinned on this receiver.',
+          );
+        }
+        if (!_bytesEqual(hello.from.ik, resolvedSenderKey)) {
+          channel.sendFrame(
+            LanMessageCodec.encode(
+              const LanError(
+                code: LanErrorCode.identityChanged,
+                message: 'The sender identity key changed.',
+                retryable: false,
+              ),
+            ),
+          );
+          throw LanProtocolException(
+            LanErrorCode.identityChanged,
+            'The sender identity key changed.',
+          );
+        }
+      }
       final ephemeral =
           ephemeralKeyPair ?? await LanEphemeralKeyPair.generate();
       final receiverNonce = nonce ?? _randomBytes(32);
@@ -153,7 +195,7 @@ class LanHandshakeResponder {
         pairingSalt: salt,
         caps: caps,
         mode: mode,
-        pinnedSenderIdentityKey: pinnedSenderIdentityKey,
+        pinnedSenderIdentityKey: resolvedSenderKey,
       );
       channel.sendFrame(LanMessageCodec.encode(ack));
 
@@ -179,7 +221,7 @@ class LanHandshakeResponder {
         ack: ack,
         ephemeralKeyPair: ephemeral,
         pairingSecret: _pairingSecret(mode, effectiveCode, qrSecret),
-        pinnedSenderIdentityKey: pinnedSenderIdentityKey,
+        pinnedSenderIdentityKey: resolvedSenderKey,
       );
       if (!keys.verifySenderTag(auth.tag)) {
         channel.sendFrame(
@@ -266,6 +308,15 @@ Future<LanMessage> _next(
   } on LanProtocolException {
     rethrow;
   }
+}
+
+bool _bytesEqual(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  var difference = 0;
+  for (var index = 0; index < a.length; index++) {
+    difference |= a[index] ^ b[index];
+  }
+  return difference == 0;
 }
 
 Uint8List _randomBytes(int length) {

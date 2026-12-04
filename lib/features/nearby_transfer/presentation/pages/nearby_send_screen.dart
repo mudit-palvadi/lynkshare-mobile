@@ -293,6 +293,10 @@ class _Preparing extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         LinearProgressIndicator(value: state.progress.clamp(0, 1)),
+        if (state.errorMessage != null) ...[
+          const SizedBox(height: 16),
+          Text(state.errorMessage!, textAlign: TextAlign.center),
+        ],
       ],
     );
   }
@@ -315,6 +319,10 @@ class _Pairing extends ConsumerWidget {
           style: Theme.of(context).textTheme.titleLarge,
           textAlign: TextAlign.center,
         ),
+        if (state.errorMessage != null) ...[
+          const SizedBox(height: 10),
+          Text(state.errorMessage!, textAlign: TextAlign.center),
+        ],
         const SizedBox(height: 20),
         Container(
           padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),

@@ -11,6 +11,7 @@ class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
 
   final NearbyReceiveState initial;
   bool trustRequested = false;
+  bool alwaysTrustRequested = false;
 
   @override
   NearbyReceiveState build() => initial;
@@ -19,8 +20,12 @@ class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
   Future<void> start() async {}
 
   @override
-  Future<void> trustPeer() async {
-    trustRequested = true;
+  Future<void> trustPeer({bool autoAccept = false}) async {
+    if (autoAccept) {
+      alwaysTrustRequested = true;
+    } else {
+      trustRequested = true;
+    }
   }
 }
 
@@ -57,7 +62,7 @@ void main() {
     expect(find.text('Pixel 8 is visible on this network.'), findsOneWidget);
     expect(
       find.text(
-        'A matching code will appear here when a sender selects this device.',
+        'New senders will show a matching code here. Trusted devices skip it.',
       ),
       findsOneWidget,
     );
@@ -111,6 +116,22 @@ void main() {
     expect(notifier.trustRequested, isTrue);
   });
 
+  testWidgets('can always accept from the sender', (tester) async {
+    final notifier = await pumpScreen(
+      tester,
+      const NearbyReceiveState(
+        phase: NearbyReceivePhase.completed,
+        peerId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        peerName: 'Pixel 8',
+      ),
+    );
+
+    await tester.tap(find.text('Always accept files from this device'));
+    await tester.pump();
+
+    expect(notifier.alwaysTrustRequested, isTrue);
+  });
+
   testWidgets('shows a trusted sender on the completion receipt', (
     tester,
   ) async {
@@ -125,6 +146,27 @@ void main() {
     );
 
     expect(find.text('Pixel 8 is a trusted device.'), findsOneWidget);
+    expect(find.text('Always accept files from this device'), findsOneWidget);
+  });
+
+  testWidgets('shows automatic acceptance for an auto-accepted device', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      const NearbyReceiveState(
+        phase: NearbyReceivePhase.completed,
+        peerId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        peerName: 'Pixel 8',
+        peerTrusted: true,
+        peerAutoAccept: true,
+      ),
+    );
+
+    expect(
+      find.text('Files from this device are accepted automatically.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('shows a retry on failure', (tester) async {

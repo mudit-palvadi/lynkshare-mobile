@@ -19,6 +19,7 @@ class LanReceiverServer {
     required this.code,
     required this.qrSecret,
     required this.pinnedSenderIdentityKey,
+    required this.pinnedSenderKeyFor,
     required this.onVerificationCode,
   }) {
     _subscription = server.listen(_onSocket);
@@ -31,9 +32,11 @@ class LanReceiverServer {
   final String? code;
   final Uint8List? qrSecret;
   final Uint8List? pinnedSenderIdentityKey;
+  final Future<Uint8List?> Function(LanPeerInfo sender)? pinnedSenderKeyFor;
   final void Function(String code, LanPeerInfo sender)? onVerificationCode;
 
-  final Completer<Socket> _firstSocket = Completer<Socket>();
+  final List<Socket> _pending = <Socket>[];
+  Completer<Socket>? _waiter;
   StreamSubscription<Socket>? _subscription;
   bool _accepted = false;
   bool _accepting = false;
@@ -48,6 +51,7 @@ class LanReceiverServer {
     String? code,
     Uint8List? qrSecret,
     Uint8List? pinnedSenderIdentityKey,
+    Future<Uint8List?> Function(LanPeerInfo sender)? pinnedSenderKeyFor,
     void Function(String code, LanPeerInfo sender)? onVerificationCode,
   }) async {
     LanCodec.asDeviceId(identity.id, 'identity.id');
@@ -61,44 +65,63 @@ class LanReceiverServer {
       code: code,
       qrSecret: qrSecret,
       pinnedSenderIdentityKey: pinnedSenderIdentityKey,
+      pinnedSenderKeyFor: pinnedSenderKeyFor,
       onVerificationCode: onVerificationCode,
     );
   }
 
   Future<LanSecureChannel> accept() async {
-    if (_accepting) {
+    if (_accepted || _accepting) {
       throw LanProtocolException(
         LanErrorCode.busy,
         'This receiver already accepted a sender.',
       );
     }
     _accepting = true;
-    // The receiver stays discoverable until a sender connects or the user
-    // stops it, so there is no idle timeout here.
-    final socket = await _firstSocket.future;
-    final channel = LanFrameChannel(LanTcpDuplex(socket));
-    return LanHandshakeResponder.run(
-      channel: channel,
-      identity: identity,
-      deviceName: deviceName,
-      caps: caps,
-      code: code,
-      qrSecret: qrSecret,
-      pinnedSenderIdentityKey: pinnedSenderIdentityKey,
-      onVerificationCode: onVerificationCode,
-    );
+    try {
+      // The receiver stays discoverable until a sender connects or the user
+      // stops it. A failed handshake must not close the listener, so a
+      // sender can retry with the matching code.
+      final socket = await _nextSocket();
+      final channel = LanFrameChannel(LanTcpDuplex(socket));
+      final result = await LanHandshakeResponder.run(
+        channel: channel,
+        identity: identity,
+        deviceName: deviceName,
+        caps: caps,
+        code: code,
+        qrSecret: qrSecret,
+        pinnedSenderIdentityKey: pinnedSenderIdentityKey,
+        pinnedSenderKeyFor: pinnedSenderKeyFor,
+        onVerificationCode: onVerificationCode,
+      );
+      _accepted = true;
+      await _stopListener();
+      return result;
+    } finally {
+      _accepting = false;
+    }
   }
 
-  Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
+  Future<Socket> _nextSocket() {
+    if (_pending.isNotEmpty) return Future<Socket>.value(_pending.removeAt(0));
+    final waiter = Completer<Socket>();
+    _waiter = waiter;
+    return waiter.future;
+  }
+
+  Future<void> _stopListener() async {
     await _subscription?.cancel();
     _subscription = null;
     await server.close();
-    if (_firstSocket.isCompleted) {
-      _firstSocket.future.then((socket) => socket.destroy());
-    } else if (_accepting) {
-      _firstSocket.completeError(
+    for (final socket in _pending) {
+      socket.destroy();
+    }
+    _pending.clear();
+    final waiter = _waiter;
+    _waiter = null;
+    if (waiter != null && !waiter.isCompleted) {
+      waiter.completeError(
         LanProtocolException(
           LanErrorCode.cancelled,
           'The LAN receiver was stopped.',
@@ -107,14 +130,24 @@ class LanReceiverServer {
     }
   }
 
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    await _stopListener();
+  }
+
   void _onSocket(Socket socket) {
     if (_closed || _accepted) {
       socket.destroy();
       return;
     }
-    _accepted = true;
-    if (!_firstSocket.isCompleted) _firstSocket.complete(socket);
-    unawaited(server.close());
+    final waiter = _waiter;
+    if (waiter != null && !waiter.isCompleted) {
+      _waiter = null;
+      waiter.complete(socket);
+      return;
+    }
+    _pending.add(socket);
   }
 }
 

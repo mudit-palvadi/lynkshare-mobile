@@ -41,6 +41,7 @@ class LanLimits {
 
   static const int codeAttempts = 3;
   static const Duration pairingWindow = Duration(seconds: 120);
+  static const Duration offerReviewTimeout = Duration(seconds: 120);
   static const Duration handshakeTimeout = Duration(seconds: 10);
   static const Duration idleTimeout = Duration(seconds: 30);
   static const Duration transferIdleTimeout = Duration(seconds: 60);
@@ -105,6 +106,7 @@ enum LanErrorCode {
   frameTooLarge('E_FRAME_TOO_LARGE', false),
   protocol('E_PROTOCOL', false),
   auth('E_AUTH', false),
+  trustRequired('E_TRUST_REQUIRED', true),
   code('E_CODE', true),
   codeExpired('E_CODE_EXPIRED', false),
   identityChanged('E_IDENTITY_CHANGED', false),

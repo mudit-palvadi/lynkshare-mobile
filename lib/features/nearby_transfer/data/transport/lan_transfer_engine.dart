@@ -81,8 +81,10 @@ class LanSenderEngine {
     final inbox = LanMessageInbox(channel.messages);
     try {
       await channel.send(prepared.offer);
+      // A person reviews the file list before accepting; this must not use
+      // the short handshake timeout.
       final acceptMessage = await inbox.next(
-        timeout: LanLimits.handshakeTimeout,
+        timeout: LanLimits.offerReviewTimeout,
       );
       if (acceptMessage is LanError) {
         throw LanProtocolException(acceptMessage.code, acceptMessage.message);
