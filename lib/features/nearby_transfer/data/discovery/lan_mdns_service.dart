@@ -159,6 +159,13 @@ class LanMdnsService {
     await transport.send(LanMdnsResponseBuilder.query());
   }
 
+  Future<void> reannounce() async {
+    _ensureNotStopped();
+    if (!_advertising) return;
+    await _ensureBound();
+    await _sendResponse();
+  }
+
   Future<void> stop() async {
     if (_stopped) return;
     final wasAdvertising = _advertising;

@@ -102,6 +102,19 @@ void main() {
       expect(platform.releaseCalls, 1);
     });
 
+    test('reannounces on network change', () async {
+      final transport = FakeMdnsTransport();
+      final service = createService(transport);
+      addTearDown(service.stop);
+      await service.startAdvertising();
+      transport.sent.clear();
+
+      await service.reannounce();
+
+      expect(transport.sent, hasLength(1));
+      expect(LanDnsMessage.decode(transport.sent.single).isResponse, isTrue);
+    });
+
     test('scans with a PTR query', () async {
       final transport = FakeMdnsTransport();
       final service = createService(transport);

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import '../protocol/lan_messages.dart';
 import '../protocol/lan_protocol.dart';
 import 'lan_discovery.dart';
+import 'lan_known_peer_store.dart';
 import 'lan_platform_service.dart';
 import 'lan_subnet_sweep.dart';
 
@@ -109,6 +110,7 @@ class LanDiscoveryService {
     this.multicastScanDelay = const Duration(milliseconds: 1200),
     this.caps = const LanCapabilities(),
     LanPlatform? platform,
+    this.knownPeers,
     DateTime Function()? now,
     Future<List<InternetAddress>> Function()? localAddresses,
   }) : _now = now ?? DateTime.now,
@@ -147,6 +149,7 @@ class LanDiscoveryService {
 
   final DateTime Function() _now;
   final LanPlatform _platform;
+  final LanKnownPeerStore? knownPeers;
   final Future<List<InternetAddress>> Function() _localAddresses;
   final StreamController<List<LanDiscoveryPeer>> _changes =
       StreamController<List<LanDiscoveryPeer>>.broadcast();
@@ -181,6 +184,7 @@ class LanDiscoveryService {
   Future<void> scan() async {
     _ensureNotStopped();
     await _ensureBound();
+    await _probeKnownPeers();
     await _sendToTargets(_packet(LanDiscoveryType.query));
     await Future<void>.delayed(multicastScanDelay);
     if (_stopped) return;
@@ -194,6 +198,25 @@ class LanDiscoveryService {
         if (!seen.add(address.address)) continue;
         await transport.send(query, address, discoveryPort);
       }
+    }
+  }
+
+  Future<void> reannounce() async {
+    _ensureNotStopped();
+    if (!_advertising) return;
+    await _ensureBound();
+    await _sendToTargets(_packet(LanDiscoveryType.announce));
+  }
+
+  Future<void> _probeKnownPeers() async {
+    final store = knownPeers;
+    if (store == null) return;
+    final query = LanDiscoveryCodec.encode(_packet(LanDiscoveryType.query));
+    for (final peer in await store.load()) {
+      if (_stopped) return;
+      final address = InternetAddress.tryParse(peer.address);
+      if (address == null) continue;
+      await transport.send(query, address, discoveryPort);
     }
   }
 
@@ -307,6 +330,19 @@ class LanDiscoveryService {
     }
 
     _registry.upsert(packet: packet, address: datagram.address);
+    final store = knownPeers;
+    if (store != null && packet.type == LanDiscoveryType.announce) {
+      await store.remember(
+        LanDiscoveryPeer(
+          id: packet.id,
+          name: packet.name,
+          port: packet.port,
+          address: datagram.address,
+          caps: packet.caps,
+          lastSeen: _now(),
+        ),
+      );
+    }
     _emitPeers();
   }
 
