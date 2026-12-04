@@ -1,0 +1,246 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:client/features/nearby_transfer/data/discovery/lan_discovery.dart';
+import 'package:client/features/nearby_transfer/data/discovery/lan_discovery_service.dart';
+import 'package:client/features/nearby_transfer/data/protocol/lan_messages.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Uint8List bytes(int length, [int seed = 1]) =>
+    Uint8List.fromList(List.generate(length, (i) => (i + seed) & 0xff));
+
+String idOf(String seed) =>
+    seed.padRight(32, '0').substring(0, 32).toLowerCase();
+
+class SentDatagram {
+  const SentDatagram({
+    required this.data,
+    required this.address,
+    required this.port,
+  });
+
+  final Uint8List data;
+  final InternetAddress address;
+  final int port;
+}
+
+class FakeDiscoveryTransport implements LanDiscoveryTransport {
+  final List<SentDatagram> sent = [];
+  final StreamController<LanDiscoveryDatagram> _controller =
+      StreamController<LanDiscoveryDatagram>.broadcast();
+
+  int? boundPort;
+  bool closed = false;
+
+  @override
+  Stream<LanDiscoveryDatagram> get datagrams => _controller.stream;
+
+  @override
+  Future<void> bind({required int port}) async {
+    boundPort = port;
+  }
+
+  @override
+  Future<void> send(List<int> data, InternetAddress address, int port) async {
+    sent.add(
+      SentDatagram(
+        data: Uint8List.fromList(data),
+        address: address,
+        port: port,
+      ),
+    );
+  }
+
+  @override
+  Future<void> close() async {
+    closed = true;
+    await _controller.close();
+  }
+
+  void emit({
+    required List<int> data,
+    required InternetAddress address,
+    int port = 53317,
+  }) {
+    _controller.add(
+      LanDiscoveryDatagram(
+        address: address,
+        port: port,
+        data: Uint8List.fromList(data),
+      ),
+    );
+  }
+}
+
+LanDiscoveryService createService(
+  FakeDiscoveryTransport transport, {
+  List<InternetAddress>? local,
+}) => LanDiscoveryService(
+  transport: transport,
+  deviceId: idOf('a1b2c3d4'),
+  deviceName: 'Pixel 8',
+  dataPort: 41234,
+  localAddresses: () async => local ?? [InternetAddress('192.168.1.5')],
+  multicastScanDelay: Duration.zero,
+  now: () => DateTime(2026, 12, 4, 12),
+);
+
+void main() {
+  group('LanDiscoveryService', () {
+    test('announces on broadcast and directed addresses', () async {
+      final transport = FakeDiscoveryTransport();
+      final service = createService(transport);
+      addTearDown(service.stop);
+
+      await service.startAdvertising();
+
+      expect(transport.boundPort, 53317);
+      expect(transport.sent, hasLength(2));
+      for (final datagram in transport.sent) {
+        final packet = LanDiscoveryCodec.decode(datagram.data);
+        expect(packet.type, LanDiscoveryType.announce);
+        expect(packet.id, idOf('a1b2c3d4'));
+        expect(packet.name, 'Pixel 8');
+        expect(packet.port, 41234);
+      }
+      expect(
+        transport.sent.map((item) => item.address.address),
+        containsAll(['255.255.255.255', '192.168.1.255']),
+      );
+    });
+
+    test('scans the /24 after the multicast query', () async {
+      final transport = FakeDiscoveryTransport();
+      final service = createService(transport);
+      addTearDown(service.stop);
+
+      await service.scan();
+
+      final queries = transport.sent
+          .map((item) => LanDiscoveryCodec.decode(item.data))
+          .where((packet) => packet.type == LanDiscoveryType.query)
+          .toList();
+      expect(queries, hasLength(255));
+      expect(
+        transport.sent.map((item) => item.address.address),
+        containsAll(['255.255.255.255', '192.168.1.255']),
+      );
+      expect(
+        transport.sent.map((item) => item.address.address),
+        contains('192.168.1.1'),
+      );
+      expect(
+        transport.sent.map((item) => item.address.address),
+        contains('192.168.1.254'),
+      );
+      expect(
+        transport.sent.map((item) => item.address.address),
+        isNot(contains('192.168.1.5')),
+      );
+    });
+
+    test('answers a query with a unicast announce', () async {
+      final transport = FakeDiscoveryTransport();
+      final service = createService(transport);
+      addTearDown(service.stop);
+      await service.startAdvertising();
+      transport.sent.clear();
+
+      transport.emit(
+        data: LanDiscoveryCodec.encode(
+          LanDiscoveryPacket(
+            type: LanDiscoveryType.query,
+            id: idOf('deadbeef'),
+            name: 'Other phone',
+            port: 40100,
+            caps: const LanCapabilities(),
+            nonce: bytes(16),
+            timestamp: 1,
+          ),
+        ),
+        address: InternetAddress('192.168.1.9'),
+        port: 53317,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(transport.sent, hasLength(1));
+      expect(transport.sent.single.address.address, '192.168.1.9');
+      expect(transport.sent.single.port, 53317);
+      expect(
+        LanDiscoveryCodec.decode(transport.sent.single.data).type,
+        LanDiscoveryType.announce,
+      );
+    });
+
+    test(
+      'adds an announced peer and ignores self and malformed packets',
+      () async {
+        final transport = FakeDiscoveryTransport();
+        final service = createService(transport);
+        addTearDown(service.stop);
+        await service.scan();
+        transport.sent.clear();
+
+        final peer = LanDiscoveryPacket(
+          type: LanDiscoveryType.announce,
+          id: idOf('deadbeef'),
+          name: 'Other phone',
+          port: 40100,
+          caps: const LanCapabilities(),
+          nonce: bytes(16),
+          timestamp: 1,
+        );
+        transport.emit(
+          data: LanDiscoveryCodec.encode(peer),
+          address: InternetAddress('192.168.1.9'),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        expect(service.peers, hasLength(1));
+        expect(service.peers.single.name, 'Other phone');
+        expect(service.peers.single.port, 40100);
+
+        transport.emit(
+          data: LanDiscoveryCodec.encode(
+            LanDiscoveryPacket(
+              type: LanDiscoveryType.announce,
+              id: idOf('a1b2c3d4'),
+              name: 'Pixel 8',
+              port: 41234,
+              caps: const LanCapabilities(),
+              nonce: bytes(16),
+              timestamp: 1,
+            ),
+          ),
+          address: InternetAddress('192.168.1.5'),
+        );
+        transport.emit(
+          data: [0xff, 0x00, 0x01],
+          address: InternetAddress('192.168.1.9'),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        expect(service.peers, hasLength(1));
+      },
+    );
+
+    test('sends bye and closes the transport on stop', () async {
+      final transport = FakeDiscoveryTransport();
+      final service = createService(transport);
+      await service.startAdvertising();
+      transport.sent.clear();
+
+      await service.stop();
+
+      expect(transport.closed, isTrue);
+      expect(transport.sent, hasLength(2));
+      expect(
+        transport.sent
+            .map((item) => LanDiscoveryCodec.decode(item.data).type)
+            .toSet(),
+        {LanDiscoveryType.bye},
+      );
+    });
+  });
+}
