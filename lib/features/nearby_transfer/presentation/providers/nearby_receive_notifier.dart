@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:equatable/equatable.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../data/discovery/lan_discovery_service.dart';
 import '../../data/discovery/lan_local_addresses.dart';
+import '../../data/discovery/lan_manual_address.dart';
 import '../../data/discovery/lan_mdns_service.dart';
 import '../../data/discovery/lan_platform_service.dart';
 import '../../data/protocol/lan_manifest.dart';
@@ -94,6 +97,7 @@ class NearbyReceiveState extends Equatable {
     this.phase = NearbyReceivePhase.idle,
     this.deviceName,
     this.connectionAddress,
+    this.qrUri,
     this.peerName,
     this.pairingCode,
     this.offer,
@@ -105,6 +109,7 @@ class NearbyReceiveState extends Equatable {
   final NearbyReceivePhase phase;
   final String? deviceName;
   final String? connectionAddress;
+  final String? qrUri;
   final String? peerName;
   final String? pairingCode;
   final LanOffer? offer;
@@ -116,6 +121,7 @@ class NearbyReceiveState extends Equatable {
     NearbyReceivePhase? phase,
     String? deviceName,
     String? connectionAddress,
+    String? qrUri,
     String? peerName,
     String? pairingCode,
     LanOffer? offer,
@@ -126,6 +132,7 @@ class NearbyReceiveState extends Equatable {
     phase: phase ?? this.phase,
     deviceName: deviceName ?? this.deviceName,
     connectionAddress: connectionAddress ?? this.connectionAddress,
+    qrUri: qrUri ?? this.qrUri,
     peerName: peerName ?? this.peerName,
     pairingCode: pairingCode ?? this.pairingCode,
     offer: offer ?? this.offer,
@@ -139,6 +146,7 @@ class NearbyReceiveState extends Equatable {
     phase,
     deviceName,
     connectionAddress,
+    qrUri,
     peerName,
     pairingCode,
     offer,
@@ -179,9 +187,16 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       await root.create(recursive: true);
       final store = LanCheckpointStore(root: root);
       final deviceName = 'LynkShare ${identity.id.substring(0, 4)}';
+      final qrSecret = Uint8List.fromList(
+        List<int>.generate(
+          LanLimits.keyBytes,
+          (_) => Random.secure().nextInt(256),
+        ),
+      );
       final server = await LanReceiverServer.start(
         identity: identity,
         deviceName: deviceName,
+        qrSecret: qrSecret,
         onVerificationCode: (code, sender) {
           state = state.copyWith(
             phase: NearbyReceivePhase.pairing,
@@ -203,6 +218,13 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
                 .take(3)
                 .map((address) => '$address:${server.port}')
                 .join('\n');
+      final qrUri = addresses.isEmpty
+          ? null
+          : LanQrPayload(
+              endpoint: LanEndpoint(host: addresses.first, port: server.port),
+              deviceId: identity.id,
+              secret: qrSecret,
+            ).toUri().toString();
       final platform = ref.read(lanPlatformProvider);
       final discovery = LanDiscoveryService(
         transport: UdpLanDiscoveryTransport(),
@@ -236,6 +258,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         phase: NearbyReceivePhase.waiting,
         deviceName: deviceName,
         connectionAddress: connectionAddress,
+        qrUri: qrUri,
       );
       unawaited(_acceptLoop(store));
     } catch (e) {

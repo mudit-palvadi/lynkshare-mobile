@@ -215,7 +215,22 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     ),
   );
 
-  Future<void> selectPeer(NearbyPeer peer) async {
+  Future<void> selectQrPeer(LanQrPayload payload) => selectPeer(
+    NearbyPeer(
+      id: payload.deviceId,
+      name: 'Nearby device',
+      address: payload.endpoint.host,
+      port: payload.endpoint.port,
+    ),
+    mode: LanPairingMode.qr,
+    qrSecret: payload.secret,
+  );
+
+  Future<void> selectPeer(
+    NearbyPeer peer, {
+    LanPairingMode mode = LanPairingMode.code,
+    Uint8List? qrSecret,
+  }) async {
     if (state.phase == NearbySendPhase.pairing ||
         state.phase == NearbySendPhase.preparing ||
         state.phase == NearbySendPhase.transferring) {
@@ -264,8 +279,9 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
         port: peer.port,
         identity: identity,
         deviceName: _deviceName(identity),
-        mode: LanPairingMode.code,
-        confirmCode: _confirmCode,
+        mode: mode,
+        qrSecret: qrSecret,
+        confirmCode: mode == LanPairingMode.code ? _confirmCode : null,
       );
       if (_cancelled) {
         await channel.close();
