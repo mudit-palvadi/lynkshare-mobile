@@ -123,6 +123,11 @@ class _Picked extends ConsumerWidget {
         ),
         const SizedBox(height: 4),
         TextButton.icon(
+          onPressed: () => _scanNearbyQr(context, ref),
+          icon: const Icon(Icons.qr_code_scanner_rounded),
+          label: const Text('Scan QR'),
+        ),
+        TextButton.icon(
           onPressed: () => _enterManualAddress(context, ref),
           icon: const Icon(Icons.keyboard_rounded),
           label: const Text('Enter address'),
@@ -481,6 +486,12 @@ class _Failed extends ConsumerWidget {
       ],
     );
   }
+}
+
+Future<void> _scanNearbyQr(BuildContext context, WidgetRef ref) async {
+  final payload = await context.push<LanQrPayload>('/nearby-scan');
+  if (payload == null || !context.mounted) return;
+  await ref.read(nearbySendProvider.notifier).selectQrPeer(payload);
 }
 
 Future<void> _enterManualAddress(BuildContext context, WidgetRef ref) async {
