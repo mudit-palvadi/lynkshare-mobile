@@ -31,7 +31,9 @@ final lanCheckpointRootProvider = FutureProvider<Directory>((ref) async {
 });
 
 /// Best-effort IPv4 addresses shown to the user for the manual fallback.
-final lanLocalAddressesProvider = FutureProvider<List<String>>((ref) async {
+final lanLocalAddressesProvider = FutureProvider.autoDispose<List<String>>((
+  ref,
+) async {
   try {
     final interfaces = await NetworkInterface.list(
       type: InternetAddressType.IPv4,
