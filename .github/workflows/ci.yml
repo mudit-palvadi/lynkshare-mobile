@@ -72,5 +72,11 @@ jobs:
       - name: Analyze
         run: flutter analyze
 
+      # Keep the Nearby LAN protocol/crypto/discovery tests visible as their
+      # own check. They also run in the full suite below; this step fails fast
+      # and names the surface when a protocol change breaks it.
+      - name: Nearby LAN tests
+        run: flutter test test/features/nearby_transfer
+
       - name: Test
         run: flutter test
