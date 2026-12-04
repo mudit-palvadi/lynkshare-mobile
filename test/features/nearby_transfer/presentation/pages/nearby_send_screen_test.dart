@@ -19,6 +19,7 @@ class FakeNearbySendNotifier extends NearbySendNotifier {
   bool accepted = false;
   bool rejected = false;
   bool trustRequested = false;
+  bool resumed = false;
 
   @override
   NearbySendState build() => initial;
@@ -52,6 +53,11 @@ class FakeNearbySendNotifier extends NearbySendNotifier {
   @override
   Future<void> trustPeer() async {
     trustRequested = true;
+  }
+
+  @override
+  Future<void> resume() async {
+    resumed = true;
   }
 }
 
@@ -230,6 +236,42 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(notifier.manual?.authority, '192.168.1.5:45454');
+  });
+
+  testWidgets('resumes a retryable failure', (tester) async {
+    final notifier = await pumpScreen(
+      tester,
+      const NearbySendState(
+        phase: NearbySendPhase.failed,
+        files: [
+          LanSafFile(
+            uri: 'content://note',
+            name: 'note.txt',
+            size: 120,
+            mime: 'text/plain',
+          ),
+        ],
+        selectedPeer: NearbyPeer(
+          id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          name: 'Pixel 8',
+          address: '192.168.1.8',
+          port: 45454,
+        ),
+        canResume: true,
+        errorMessage: 'Connection lost.',
+      ),
+    );
+
+    expect(find.text('Resume transfer'), findsOneWidget);
+    expect(
+      find.text('Open Receive nearby on the other phone before resuming.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Resume transfer'));
+    await tester.pump();
+
+    expect(notifier.resumed, isTrue);
   });
 
   testWidgets('offers another device after a failure with files', (

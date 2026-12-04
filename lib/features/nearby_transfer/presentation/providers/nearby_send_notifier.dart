@@ -80,6 +80,7 @@ class NearbySendState extends Equatable {
     this.progress = 0,
     this.result,
     this.peerTrusted = false,
+    this.canResume = false,
     this.errorMessage,
   });
 
@@ -91,6 +92,7 @@ class NearbySendState extends Equatable {
   final double progress;
   final LanSendResult? result;
   final bool peerTrusted;
+  final bool canResume;
   final String? errorMessage;
 
   NearbySendState copyWith({
@@ -102,6 +104,7 @@ class NearbySendState extends Equatable {
     double? progress,
     LanSendResult? result,
     bool? peerTrusted,
+    bool? canResume,
     String? errorMessage,
   }) => NearbySendState(
     phase: phase ?? this.phase,
@@ -112,6 +115,7 @@ class NearbySendState extends Equatable {
     progress: progress ?? this.progress,
     result: result ?? this.result,
     peerTrusted: peerTrusted ?? this.peerTrusted,
+    canResume: canResume ?? this.canResume,
     errorMessage: errorMessage ?? this.errorMessage,
   );
 
@@ -125,6 +129,7 @@ class NearbySendState extends Equatable {
     progress,
     result,
     peerTrusted,
+    canResume,
     errorMessage,
   ];
 }
@@ -141,6 +146,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   Completer<bool>? _codeDecision;
   Uint8List? _completedPeerKey;
   Map<String, Uint8List> _trustedKeys = const {};
+  PreparedLanTransfer? _prepared;
   bool _cancelled = false;
   bool _codeRejected = false;
 
@@ -169,6 +175,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
         return;
       }
       await _closeSources();
+      _prepared = null;
       _sources = [
         for (final file in files) LanSafFileSource(file: file, picker: picker),
       ];
@@ -248,12 +255,12 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     _cancelled = false;
     _codeRejected = false;
     _completedPeerKey = null;
-    state = state.copyWith(
+    _prepared = null;
+    state = NearbySendState(
       phase: NearbySendPhase.preparing,
+      files: state.files,
+      peers: state.peers,
       selectedPeer: peer,
-      pairingCode: null,
-      progress: 0,
-      errorMessage: null,
     );
 
     final allowed = await _showAd();
@@ -283,132 +290,231 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
         },
       );
       if (_cancelled) return;
+      _prepared = prepared;
+      await _performTransfer(peer, identity, prepared);
+    } catch (e) {
+      _handleTransferError(e);
+    } finally {
+      await _finishTransport();
+    }
+  }
 
-      final trustedKey = _trustedKeys[peer.id];
-      var pairingMode = trustedKey == null
-          ? LanPairingMode.code
-          : LanPairingMode.trusted;
-      LanSecureChannel channel;
+  Future<void> resume() async {
+    final prepared = _prepared;
+    final previous = state.selectedPeer;
+    if (prepared == null ||
+        previous == null ||
+        previous.id.startsWith('manual:') ||
+        state.phase == NearbySendPhase.transferring ||
+        state.phase == NearbySendPhase.preparing) {
+      return;
+    }
+    _cancelled = false;
+    _codeRejected = false;
+    _completedPeerKey = null;
+    state = NearbySendState(
+      phase: NearbySendPhase.preparing,
+      files: state.files,
+      selectedPeer: previous,
+      errorMessage: 'Looking for the receiver...',
+    );
+    try {
+      await _ensureDiscovery();
+      // The receiver restarts its listener on a new port, so find the same
+      // authenticated device id again before reconnecting.
       try {
-        channel = await LanSenderConnector.connect(
-          host: peer.address,
-          port: peer.port,
-          identity: identity,
-          deviceName: _deviceName(identity),
-          mode: pairingMode,
-          pinnedReceiverIdentityKey: trustedKey,
-          confirmCode: pairingMode == LanPairingMode.code ? _confirmCode : null,
-        );
-      } on LanProtocolException catch (error) {
-        if (pairingMode != LanPairingMode.trusted ||
-            error.code != LanErrorCode.trustRequired ||
-            _cancelled) {
-          rethrow;
+        await _discovery!.scan();
+      } catch (_) {}
+      try {
+        await _mdns!.scan();
+      } catch (_) {}
+      if (_cancelled) return;
+      NearbyPeer? target;
+      for (final peer in state.peers) {
+        if (peer.id == previous.id) {
+          target = peer;
+          break;
         }
-        // The receiver has not pinned this phone yet. Fall back to the
-        // matching code, which still requires the user's explicit comparison.
-        pairingMode = LanPairingMode.code;
-        state = state.copyWith(
-          phase: NearbySendPhase.preparing,
-          errorMessage:
-              'The receiver has not trusted this phone yet. '
-              'Confirm the matching code.',
-        );
-        channel = await LanSenderConnector.connect(
-          host: peer.address,
-          port: peer.port,
-          identity: identity,
-          deviceName: _deviceName(identity),
-          mode: LanPairingMode.code,
-          confirmCode: _confirmCode,
-        );
       }
-      if (_cancelled) {
-        await channel.close();
+      if (target == null) {
+        state = NearbySendState(
+          phase: NearbySendPhase.failed,
+          files: state.files,
+          peers: state.peers,
+          selectedPeer: previous,
+          canResume: true,
+          errorMessage:
+              'Receiver not found. Open Receive nearby on the other phone, '
+              'then resume.',
+        );
         return;
       }
-      _channel = channel;
-      _completedPeerKey = channel.peerKey;
-      final foreground = ref.read(lanForegroundServiceProvider);
-      _foreground = foreground;
-      await foreground.start(text: 'Sending nearby files');
-      state = state.copyWith(
-        phase: NearbySendPhase.transferring,
-        pairingCode: null,
-        progress: 0,
-      );
-
-      final sender = LanSenderEngine(channel: channel, prepared: prepared);
-      final result = await sender.run(
-        isCancelled: () => _cancelled,
-        onProgress: (progress) {
-          if (_cancelled) return;
-          final fraction = progress.totalBytes == 0
-              ? 0.0
-              : progress.bytesSent / progress.totalBytes;
-          state = state.copyWith(
-            phase: NearbySendPhase.transferring,
-            progress: fraction,
-          );
-          unawaited(
-            foreground.update(
-              text: 'Sending files',
-              progress: progress.bytesSent,
-              max: progress.totalBytes,
-            ),
-          );
-        },
-      );
-      final resolvedId = channel.peerId ?? peer.id;
-      final resolvedName = channel.peerName ?? peer.name;
-      var trusted = false;
-      final key = _completedPeerKey;
-      if (key != null) {
-        try {
-          trusted = await ref
-              .read(lanTrustedDeviceStoreProvider)
-              .isTrusted(resolvedId, key);
-        } catch (_) {
-          // Trust is a convenience; never fail a completed transfer over it.
-        }
-      }
+      final identity = await _ensureIdentity();
       if (_cancelled) return;
       state = NearbySendState(
-        phase: NearbySendPhase.completed,
+        phase: NearbySendPhase.preparing,
         files: state.files,
         peers: state.peers,
-        selectedPeer: NearbyPeer(
-          id: resolvedId,
-          name: resolvedName,
-          address: peer.address,
-          port: peer.port,
-          isTrusted: trusted,
-        ),
-        progress: 1,
-        result: result,
-        peerTrusted: trusted,
+        selectedPeer: target,
       );
+      await _performTransfer(target, identity, prepared);
     } catch (e) {
-      if (_cancelled) {
-        return;
-      }
-      if (_codeRejected) {
-        state = NearbySendState(
-          phase: NearbySendPhase.picked,
-          files: state.files,
-          errorMessage: 'The pairing code was not confirmed.',
-        );
-        return;
-      }
-      state = state.copyWith(
-        phase: NearbySendPhase.failed,
-        errorMessage: _message(e),
-      );
+      _handleTransferError(e);
     } finally {
-      await _foreground?.stop();
-      _foreground = null;
-      await _stopDiscovery();
+      await _finishTransport();
     }
+  }
+
+  Future<void> _performTransfer(
+    NearbyPeer peer,
+    LanIdentity identity,
+    PreparedLanTransfer prepared,
+  ) async {
+    final trustedKey = _trustedKeys[peer.id];
+    var pairingMode = trustedKey == null
+        ? LanPairingMode.code
+        : LanPairingMode.trusted;
+    LanSecureChannel channel;
+    try {
+      channel = await LanSenderConnector.connect(
+        host: peer.address,
+        port: peer.port,
+        identity: identity,
+        deviceName: _deviceName(identity),
+        mode: pairingMode,
+        pinnedReceiverIdentityKey: trustedKey,
+        confirmCode: pairingMode == LanPairingMode.code ? _confirmCode : null,
+      );
+    } on LanProtocolException catch (error) {
+      if (pairingMode != LanPairingMode.trusted ||
+          error.code != LanErrorCode.trustRequired ||
+          _cancelled) {
+        rethrow;
+      }
+      // The receiver has not pinned this phone yet. Fall back to the
+      // matching code, which still requires the user's explicit comparison.
+      pairingMode = LanPairingMode.code;
+      state = state.copyWith(
+        phase: NearbySendPhase.preparing,
+        errorMessage:
+            'The receiver has not trusted this phone yet. '
+            'Confirm the matching code.',
+      );
+      channel = await LanSenderConnector.connect(
+        host: peer.address,
+        port: peer.port,
+        identity: identity,
+        deviceName: _deviceName(identity),
+        mode: LanPairingMode.code,
+        confirmCode: _confirmCode,
+      );
+    }
+    if (_cancelled) {
+      await channel.close();
+      return;
+    }
+    _channel = channel;
+    _completedPeerKey = channel.peerKey;
+    final foreground = ref.read(lanForegroundServiceProvider);
+    _foreground = foreground;
+    await foreground.start(text: 'Sending nearby files');
+    state = state.copyWith(
+      phase: NearbySendPhase.transferring,
+      pairingCode: null,
+      progress: 0,
+    );
+
+    final sender = LanSenderEngine(channel: channel, prepared: prepared);
+    final result = await sender.run(
+      isCancelled: () => _cancelled,
+      onProgress: (progress) {
+        if (_cancelled) return;
+        final fraction = progress.totalBytes == 0
+            ? 0.0
+            : progress.bytesSent / progress.totalBytes;
+        state = state.copyWith(
+          phase: NearbySendPhase.transferring,
+          progress: fraction,
+        );
+        unawaited(
+          foreground.update(
+            text: 'Sending files',
+            progress: progress.bytesSent,
+            max: progress.totalBytes,
+          ),
+        );
+      },
+    );
+    final resolvedId = channel.peerId ?? peer.id;
+    final resolvedName = channel.peerName ?? peer.name;
+    var trusted = false;
+    final key = _completedPeerKey;
+    if (key != null) {
+      try {
+        trusted = await ref
+            .read(lanTrustedDeviceStoreProvider)
+            .isTrusted(resolvedId, key);
+      } catch (_) {
+        // Trust is a convenience; never fail a completed transfer over it.
+      }
+    }
+    if (_cancelled) return;
+    _prepared = null;
+    state = NearbySendState(
+      phase: NearbySendPhase.completed,
+      files: state.files,
+      peers: state.peers,
+      selectedPeer: NearbyPeer(
+        id: resolvedId,
+        name: resolvedName,
+        address: peer.address,
+        port: peer.port,
+        isTrusted: trusted,
+      ),
+      progress: 1,
+      result: result,
+      peerTrusted: trusted,
+    );
+  }
+
+  void _handleTransferError(Object error) {
+    if (_cancelled) return;
+    if (_codeRejected) {
+      state = NearbySendState(
+        phase: NearbySendPhase.picked,
+        files: state.files,
+        errorMessage: 'The pairing code was not confirmed.',
+      );
+      return;
+    }
+    final peer = state.selectedPeer;
+    state = NearbySendState(
+      phase: NearbySendPhase.failed,
+      files: state.files,
+      peers: state.peers,
+      selectedPeer: peer,
+      canResume:
+          _prepared != null &&
+          peer != null &&
+          !peer.id.startsWith('manual:') &&
+          _isRetryable(error),
+      errorMessage: _message(error),
+    );
+  }
+
+  bool _isRetryable(Object error) {
+    if (error is LanProtocolException) {
+      return error.retryable && error.code != LanErrorCode.cancelled;
+    }
+    return error is SocketException || error is TimeoutException;
+  }
+
+  Future<void> _finishTransport() async {
+    await _channel?.close();
+    _channel = null;
+    await _foreground?.stop();
+    _foreground = null;
+    await _stopDiscovery();
   }
 
   void acceptCode() {
@@ -462,6 +568,8 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   /// Returns to the peer step without reopening the file picker.
   void tryAnotherDevice() {
     if (_sources.isEmpty) return;
+    _prepared = null;
+    _completedPeerKey = null;
     state = NearbySendState(
       phase: NearbySendPhase.picked,
       files: state.files,
@@ -591,6 +699,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     await _foreground?.stop();
     _foreground = null;
     _completedPeerKey = null;
+    _prepared = null;
     await _closeSources();
     _identity = null;
   }
