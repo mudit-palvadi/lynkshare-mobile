@@ -13,6 +13,7 @@ import android.provider.OpenableColumns
 import android.system.Os
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
@@ -86,6 +87,9 @@ class MainActivity : FlutterActivity() {
                         call.argument<String>("path"),
                         result,
                     )
+                    "startTransferService" -> startTransferService(call, result)
+                    "updateTransferService" -> updateTransferService(call, result)
+                    "stopTransferService" -> stopTransferService(result)
                     else -> result.notImplemented()
                 }
             }
@@ -296,6 +300,66 @@ class MainActivity : FlutterActivity() {
             result.success(StatFs(path).availableBytes)
         } catch (e: Exception) {
             result.error("stat_failed", e.message, null)
+        }
+    }
+
+    private fun startTransferService(
+        call: MethodCall,
+        result: MethodChannel.Result,
+    ) {
+        try {
+            startLanService(LanTransferService.ACTION_START, call)
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("foreground_start_failed", e.message, null)
+        }
+    }
+
+    private fun updateTransferService(
+        call: MethodCall,
+        result: MethodChannel.Result,
+    ) {
+        try {
+            startLanService(LanTransferService.ACTION_UPDATE, call)
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("foreground_update_failed", e.message, null)
+        }
+    }
+
+    private fun stopTransferService(result: MethodChannel.Result) {
+        try {
+            stopService(Intent(this, LanTransferService::class.java))
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("foreground_stop_failed", e.message, null)
+        }
+    }
+
+    private fun startLanService(action: String, call: MethodCall) {
+        val intent =
+            Intent(this, LanTransferService::class.java).apply {
+                this.action = action
+                call.argument<String>("title")?.let {
+                    putExtra(LanTransferService.EXTRA_TITLE, it)
+                }
+                call.argument<String>("text")?.let {
+                    putExtra(LanTransferService.EXTRA_TEXT, it)
+                }
+                call.argument<Int>("progress")?.let {
+                    putExtra(LanTransferService.EXTRA_PROGRESS, it)
+                }
+                call.argument<Int>("max")?.let {
+                    putExtra(LanTransferService.EXTRA_MAX, it)
+                }
+                call.argument<Boolean>("indeterminate")?.let {
+                    putExtra(LanTransferService.EXTRA_INDETERMINATE, it)
+                }
+            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
         }
     }
 
