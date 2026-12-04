@@ -49,15 +49,25 @@ class NearbyPeer extends Equatable {
     required this.name,
     required this.address,
     required this.port,
+    this.isTrusted = false,
   });
 
   final String id;
   final String name;
   final String address;
   final int port;
+  final bool isTrusted;
+
+  NearbyPeer copyWith({String? name, bool? isTrusted}) => NearbyPeer(
+    id: id,
+    name: name ?? this.name,
+    address: address,
+    port: port,
+    isTrusted: isTrusted ?? this.isTrusted,
+  );
 
   @override
-  List<Object?> get props => [id, name, address, port];
+  List<Object?> get props => [id, name, address, port, isTrusted];
 }
 
 class NearbySendState extends Equatable {
@@ -69,6 +79,7 @@ class NearbySendState extends Equatable {
     this.pairingCode,
     this.progress = 0,
     this.result,
+    this.peerTrusted = false,
     this.errorMessage,
   });
 
@@ -79,6 +90,7 @@ class NearbySendState extends Equatable {
   final String? pairingCode;
   final double progress;
   final LanSendResult? result;
+  final bool peerTrusted;
   final String? errorMessage;
 
   NearbySendState copyWith({
@@ -89,6 +101,7 @@ class NearbySendState extends Equatable {
     String? pairingCode,
     double? progress,
     LanSendResult? result,
+    bool? peerTrusted,
     String? errorMessage,
   }) => NearbySendState(
     phase: phase ?? this.phase,
@@ -98,6 +111,7 @@ class NearbySendState extends Equatable {
     pairingCode: pairingCode ?? this.pairingCode,
     progress: progress ?? this.progress,
     result: result ?? this.result,
+    peerTrusted: peerTrusted ?? this.peerTrusted,
     errorMessage: errorMessage ?? this.errorMessage,
   );
 
@@ -110,6 +124,7 @@ class NearbySendState extends Equatable {
     pairingCode,
     progress,
     result,
+    peerTrusted,
     errorMessage,
   ];
 }
@@ -124,6 +139,8 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   LanSecureChannel? _channel;
   LanTransferForegroundService? _foreground;
   Completer<bool>? _codeDecision;
+  Uint8List? _completedPeerKey;
+  Set<String> _trustedIds = const {};
   bool _cancelled = false;
   bool _codeRejected = false;
 
@@ -169,6 +186,13 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   Future<void> startScan() async {
     if (_sources.isEmpty) return;
     _cancelled = false;
+    try {
+      final devices = await ref.read(lanTrustedDeviceStoreProvider).load();
+      _trustedIds = {for (final device in devices) device.id};
+    } catch (_) {
+      _trustedIds = const {};
+    }
+    if (_cancelled) return;
     state = NearbySendState(
       phase: NearbySendPhase.scanning,
       files: state.files,
@@ -223,6 +247,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     }
     _cancelled = false;
     _codeRejected = false;
+    _completedPeerKey = null;
     state = state.copyWith(
       phase: NearbySendPhase.preparing,
       selectedPeer: peer,
@@ -272,6 +297,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
         return;
       }
       _channel = channel;
+      _completedPeerKey = channel.peerKey;
       final foreground = ref.read(lanForegroundServiceProvider);
       _foreground = foreground;
       await foreground.start(text: 'Sending nearby files');
@@ -302,13 +328,34 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
           );
         },
       );
+      final resolvedId = channel.peerId ?? peer.id;
+      final resolvedName = channel.peerName ?? peer.name;
+      var trusted = false;
+      final key = _completedPeerKey;
+      if (key != null) {
+        try {
+          trusted = await ref
+              .read(lanTrustedDeviceStoreProvider)
+              .isTrusted(resolvedId, key);
+        } catch (_) {
+          // Trust is a convenience; never fail a completed transfer over it.
+        }
+      }
+      if (_cancelled) return;
       state = NearbySendState(
         phase: NearbySendPhase.completed,
         files: state.files,
         peers: state.peers,
-        selectedPeer: peer,
+        selectedPeer: NearbyPeer(
+          id: resolvedId,
+          name: resolvedName,
+          address: peer.address,
+          port: peer.port,
+          isTrusted: trusted,
+        ),
         progress: 1,
         result: result,
+        peerTrusted: trusted,
       );
     } catch (e) {
       if (_cancelled) {
@@ -356,6 +403,28 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   Future<void> reset() async {
     await _shutdown();
     state = const NearbySendState();
+  }
+
+  Future<void> trustPeer() async {
+    final peer = state.selectedPeer;
+    final key = _completedPeerKey;
+    if (peer == null || key == null) return;
+    try {
+      await ref
+          .read(lanTrustedDeviceStoreProvider)
+          .trust(id: peer.id, name: peer.name, ik: key);
+    } catch (_) {
+      return;
+    }
+    if (!ref.mounted) return;
+    state = state.copyWith(
+      peerTrusted: true,
+      selectedPeer: peer.copyWith(isTrusted: true),
+      peers: [
+        for (final item in state.peers)
+          item.id == peer.id ? item.copyWith(isTrusted: true) : item,
+      ],
+    );
   }
 
   /// Returns to the peer step without reopening the file picker.
@@ -450,8 +519,17 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
 
   void _upsertPeer(NearbyPeer peer) {
     if (_cancelled) return;
-    final peers = [peer, ...state.peers.where((item) => item.id != peer.id)]
-      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final trusted = NearbyPeer(
+      id: peer.id,
+      name: peer.name,
+      address: peer.address,
+      port: peer.port,
+      isTrusted: _trustedIds.contains(peer.id),
+    );
+    final peers = [
+      trusted,
+      ...state.peers.where((item) => item.id != trusted.id),
+    ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     state = state.copyWith(peers: peers);
   }
 
@@ -480,6 +558,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     await _stopDiscovery();
     await _foreground?.stop();
     _foreground = null;
+    _completedPeerKey = null;
     await _closeSources();
     _identity = null;
   }

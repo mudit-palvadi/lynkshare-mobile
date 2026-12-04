@@ -6,6 +6,7 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/file_size_formatter.dart';
 import '../../data/discovery/lan_manual_address.dart';
 import '../providers/nearby_send_notifier.dart';
+import '../widgets/trust_peer_card.dart';
 
 class NearbySendScreen extends ConsumerWidget {
   const NearbySendScreen({super.key});
@@ -181,7 +182,11 @@ class _PeerTile extends ConsumerWidget {
       child: ListTile(
         leading: const Icon(Icons.phone_android_rounded),
         title: Text(peer.name),
-        subtitle: const Text('Tap to pair and send'),
+        subtitle: Text(
+          peer.isTrusted
+              ? 'Trusted device - tap to send'
+              : 'Tap to pair and send',
+        ),
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () => ref.read(nearbySendProvider.notifier).selectPeer(peer),
       ),
@@ -384,13 +389,13 @@ class _Transferring extends ConsumerWidget {
   }
 }
 
-class _Completed extends StatelessWidget {
+class _Completed extends ConsumerWidget {
   const _Completed({required this.state});
 
   final NearbySendState state;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = AppTheme.of(context);
     final result = state.result;
     return Column(
@@ -422,6 +427,14 @@ class _Completed extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
+        if (state.selectedPeer != null) ...[
+          const SizedBox(height: 8),
+          TrustPeerCard(
+            name: state.selectedPeer!.name,
+            trusted: state.peerTrusted,
+            onTrust: () => ref.read(nearbySendProvider.notifier).trustPeer(),
+          ),
+        ],
         const SizedBox(height: 16),
         ElevatedButton(
           onPressed: () => context.go('/home'),
