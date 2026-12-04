@@ -510,6 +510,8 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   }
 
   Future<void> _finishTransport() async {
+    await _channel?.close();
+    _channel = null;
     await _foreground?.stop();
     _foreground = null;
     await _stopDiscovery();

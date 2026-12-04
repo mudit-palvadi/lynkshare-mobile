@@ -445,6 +445,8 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         );
       }
     } finally {
+      await _channel?.close();
+      _channel = null;
       await foreground.stop();
       await _stopAdvertising();
       _started = false;
