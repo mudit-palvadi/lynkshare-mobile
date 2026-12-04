@@ -168,6 +168,132 @@ void main() {
       await server.close();
     });
 
+    test('trusted pairing resolves the pinned sender key', () async {
+      final sender = await identity(1);
+      final receiver = await identity(2);
+      LanPeerInfo? lookedUp;
+      final server = await LanReceiverServer.start(
+        identity: receiver,
+        deviceName: 'Receiver',
+        pinnedSenderKeyFor: (peer) async {
+          lookedUp = peer;
+          return sender.publicKey;
+        },
+      );
+      final accept = server.accept();
+      final connect = LanSenderConnector.connect(
+        host: InternetAddress.loopbackIPv4.address,
+        port: server.port,
+        identity: sender,
+        deviceName: 'Sender',
+        mode: LanPairingMode.trusted,
+        pinnedReceiverIdentityKey: receiver.publicKey,
+      );
+
+      final responder = await accept;
+      final initiator = await connect;
+      expect(lookedUp?.id, sender.id);
+      expect(initiator.peerKey, receiver.publicKey);
+      expect(responder.peerKey, sender.publicKey);
+
+      await initiator.close();
+      await responder.close();
+      await server.close();
+    });
+
+    test(
+      'an unknown trusted sender can fall back after E_TRUST_REQUIRED',
+      () async {
+        final sender = await identity(1);
+        final receiver = await identity(2);
+        final server = await LanReceiverServer.start(
+          identity: receiver,
+          deviceName: 'Receiver',
+          pinnedSenderKeyFor: (_) async => null,
+        );
+        final accept = server.accept();
+        final connect = LanSenderConnector.connect(
+          host: InternetAddress.loopbackIPv4.address,
+          port: server.port,
+          identity: sender,
+          deviceName: 'Sender',
+          mode: LanPairingMode.trusted,
+          pinnedReceiverIdentityKey: receiver.publicKey,
+        );
+
+        await Future.wait([
+          expectLater(
+            accept,
+            throwsA(
+              isA<LanProtocolException>().having(
+                (error) => error.code,
+                'code',
+                LanErrorCode.trustRequired,
+              ),
+            ),
+          ),
+          expectLater(
+            connect,
+            throwsA(
+              isA<LanProtocolException>()
+                  .having(
+                    (error) => error.code,
+                    'code',
+                    LanErrorCode.trustRequired,
+                  )
+                  .having((error) => error.retryable, 'retryable', isTrue),
+            ),
+          ),
+        ]);
+        await server.close();
+      },
+    );
+
+    test(
+      'the receiver accepts a code retry after an unknown trusted sender',
+      () async {
+        final sender = await identity(1);
+        final receiver = await identity(2);
+        final server = await LanReceiverServer.start(
+          identity: receiver,
+          deviceName: 'Receiver',
+          pinnedSenderKeyFor: (_) async => null,
+        );
+        final firstAccept = server.accept();
+        final firstConnect = LanSenderConnector.connect(
+          host: InternetAddress.loopbackIPv4.address,
+          port: server.port,
+          identity: sender,
+          deviceName: 'Sender',
+          mode: LanPairingMode.trusted,
+          pinnedReceiverIdentityKey: receiver.publicKey,
+        );
+        await Future.wait([
+          expectLater(firstAccept, throwsA(isA<LanProtocolException>())),
+          expectLater(firstConnect, throwsA(isA<LanProtocolException>())),
+        ]);
+
+        final secondAccept = server.accept();
+        final secondConnect = LanSenderConnector.connect(
+          host: InternetAddress.loopbackIPv4.address,
+          port: server.port,
+          identity: sender,
+          deviceName: 'Sender',
+          mode: LanPairingMode.code,
+          confirmCode: (_, _) async => true,
+        );
+        final responder = await secondAccept;
+        final initiator = await secondConnect;
+
+        expect(initiator.peerName, 'Receiver');
+        expect(responder.peerName, 'Sender');
+
+        await initiator.close();
+        await responder.close();
+        await server.close();
+      },
+    );
+
     test('QR pairing uses the shared 32-byte secret', () async {
       final sender = await identity(1);
       final receiver = await identity(2);

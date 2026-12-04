@@ -105,6 +105,7 @@ enum LanErrorCode {
   frameTooLarge('E_FRAME_TOO_LARGE', false),
   protocol('E_PROTOCOL', false),
   auth('E_AUTH', false),
+  trustRequired('E_TRUST_REQUIRED', true),
   code('E_CODE', true),
   codeExpired('E_CODE_EXPIRED', false),
   identityChanged('E_IDENTITY_CHANGED', false),
