@@ -179,6 +179,15 @@ class LanSessionCheckpoint {
 
   int get totalBytes => files.fold(0, (sum, file) => sum + file.size);
 
+  LanSessionCheckpoint copyWith({List<LanCheckpointFile>? files}) =>
+      LanSessionCheckpoint(
+        transferId: transferId,
+        peerId: peerId,
+        createdAt: createdAt,
+        chunkSize: chunkSize,
+        files: files ?? this.files,
+      );
+
   Map<String, Object?> toJson() => {
     'v': LanLimits.protocolVersion,
     'transferId': LanCodec.base64Url(transferId),

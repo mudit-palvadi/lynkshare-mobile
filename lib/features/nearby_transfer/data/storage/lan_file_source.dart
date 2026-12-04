@@ -7,6 +7,8 @@ import '../protocol/lan_protocol.dart';
 abstract class LanFileSource {
   String get name;
 
+  String get mime;
+
   int get length;
 
   Future<Uint8List> readAt(int offset, int length);
@@ -21,6 +23,8 @@ class LanDartFileSource implements LanFileSource {
   final RandomAccessFile _handle;
   @override
   final String name;
+  @override
+  String get mime => 'application/octet-stream';
   @override
   final int length;
 
@@ -138,6 +142,9 @@ class LanSafFileSource implements LanFileSource {
 
   @override
   String get name => file.name;
+
+  @override
+  String get mime => file.mime;
 
   @override
   int get length => file.size;
