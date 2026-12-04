@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
     <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <!--
         Android 17 (API 37) guards local-network sockets with a runtime
         permission. Older releases grant local access through INTERNET, so the
@@ -78,6 +82,12 @@
                     android:host="receive" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".LanTransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!--
             The AdMob application id is injected by Gradle from the
             `admobAppId` property (ORG_GRADLE_PROJECT_admobAppId or
