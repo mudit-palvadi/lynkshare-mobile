@@ -225,11 +225,13 @@ class MainActivity : FlutterActivity() {
                     ?: contentResolver.openFileDescriptor(uri, "r")?.use {
                         it.statSize
                     }
-                    ?: 0L
+            // A file whose size cannot be established cannot be offered: the
+            // manifest and resumable hashes need the exact byte count.
+            if (size == null || size < 0) return null
             mapOf(
                 "uri" to uri.toString(),
                 "name" to name,
-                "size" to size.coerceAtLeast(0L),
+                "size" to size,
                 "mime" to (contentResolver.getType(uri) ?: "application/octet-stream"),
             )
         } catch (_: Exception) {
