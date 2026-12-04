@@ -351,10 +351,6 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         }
         _channel = channel;
         _peerKey = channel.peerKey;
-        // A paired receiver must stop advertising; its data listener has
-        // already accepted the one allowed sender.
-        await _stopAdvertising();
-        if (_cancelled) return;
         final peerId = channel.peerId;
         if (peerId == null) {
           throw LanProtocolException(
@@ -371,6 +367,10 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         );
         final result = await receiver.run(
           onOffer: (offer) async {
+            // The engine is already subscribed to the channel, so stopping
+            // discovery here cannot drop the OFFER. Advertising a paired
+            // receiver would invite senders to a closed data listener.
+            await _stopAdvertising();
             final auto = await _autoAccept(peerId, channel.peerKey);
             if (_cancelled) return false;
             if (auto) {

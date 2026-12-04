@@ -41,6 +41,7 @@ class LanLimits {
 
   static const int codeAttempts = 3;
   static const Duration pairingWindow = Duration(seconds: 120);
+  static const Duration offerReviewTimeout = Duration(seconds: 120);
   static const Duration handshakeTimeout = Duration(seconds: 10);
   static const Duration idleTimeout = Duration(seconds: 30);
   static const Duration transferIdleTimeout = Duration(seconds: 60);
