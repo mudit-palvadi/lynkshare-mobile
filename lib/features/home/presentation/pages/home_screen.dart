@@ -297,6 +297,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       subtitle: 'The sender scans the QR, then chooses files.',
       onTap: () => context.push('/receive-qr'),
     ),
+    const SizedBox(height: 12),
+    _ActionCard(
+      icon: Icons.devices_rounded,
+      title: 'Receive nearby',
+      subtitle: 'Same Wi-Fi or hotspot. No internet needed.',
+      onTap: () => context.push('/nearby-receive'),
+    ),
     const SizedBox(height: 16),
     TextButton.icon(
       onPressed: () => _showReceivingHelp(context),

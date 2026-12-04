@@ -1,0 +1,307 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../../data/discovery/lan_discovery_service.dart';
+import '../../data/discovery/lan_mdns_service.dart';
+import '../../data/discovery/lan_platform_service.dart';
+import '../../data/protocol/lan_manifest.dart';
+import '../../data/protocol/lan_protocol.dart';
+import '../../data/storage/lan_checkpoint.dart';
+import '../../data/storage/lan_file_publisher.dart';
+import '../../data/storage/lan_free_space_service.dart';
+import '../../data/storage/lan_identity_store.dart';
+import '../../data/storage/lan_space_preflight.dart';
+import '../../data/transport/lan_foreground_service.dart';
+import '../../data/transport/lan_secure_channel.dart';
+import '../../data/transport/lan_server.dart';
+import '../../data/transport/lan_transfer_engine.dart';
+
+final lanIdentityStoreProvider = Provider<LanIdentityStore>(
+  (ref) => LanIdentityStore(),
+);
+
+final lanCheckpointRootProvider = FutureProvider<Directory>((ref) async {
+  final dir = await getApplicationSupportDirectory();
+  return Directory('${dir.path}/lynk_lan_sessions');
+});
+
+final lanPlatformProvider = Provider<LanPlatform>(
+  (ref) => LanPlatformService(),
+);
+
+final lanFilePublisherProvider = Provider<LanFilePublisher>(
+  (ref) => LanFilePublisher(),
+);
+
+final lanFreeSpaceProvider = Provider<LanFreeSpaceProvider>(
+  (ref) => LanFreeSpaceService(),
+);
+
+final lanForegroundServiceProvider = Provider<LanTransferForegroundService>(
+  (ref) => LanTransferForegroundService(),
+);
+
+final nearbyReceiveProvider =
+    NotifierProvider<NearbyReceiveNotifier, NearbyReceiveState>(
+      NearbyReceiveNotifier.new,
+    );
+
+enum NearbyReceivePhase {
+  idle,
+  starting,
+  waiting,
+  offer,
+  transferring,
+  completed,
+  failed,
+}
+
+class NearbyReceiveState extends Equatable {
+  const NearbyReceiveState({
+    this.phase = NearbyReceivePhase.idle,
+    this.code,
+    this.deviceName,
+    this.offer,
+    this.progress = 0,
+    this.published = const [],
+    this.errorMessage,
+  });
+
+  final NearbyReceivePhase phase;
+  final String? code;
+  final String? deviceName;
+  final LanOffer? offer;
+  final double progress;
+  final List<LanPublishedFile> published;
+  final String? errorMessage;
+
+  NearbyReceiveState copyWith({
+    NearbyReceivePhase? phase,
+    String? code,
+    String? deviceName,
+    LanOffer? offer,
+    double? progress,
+    List<LanPublishedFile>? published,
+    String? errorMessage,
+  }) => NearbyReceiveState(
+    phase: phase ?? this.phase,
+    code: code ?? this.code,
+    deviceName: deviceName ?? this.deviceName,
+    offer: offer ?? this.offer,
+    progress: progress ?? this.progress,
+    published: published ?? this.published,
+    errorMessage: errorMessage ?? this.errorMessage,
+  );
+
+  @override
+  List<Object?> get props => [
+    phase,
+    code,
+    deviceName,
+    offer,
+    progress,
+    published,
+    errorMessage,
+  ];
+}
+
+class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
+  LanReceiverServer? _server;
+  LanDiscoveryService? _discovery;
+  LanMdnsService? _mdns;
+  LanSecureChannel? _channel;
+  LanTransferForegroundService? _foreground;
+  Completer<bool>? _offerDecision;
+  bool _cancelled = false;
+  bool _started = false;
+
+  @override
+  NearbyReceiveState build() {
+    ref.onDispose(() => unawaited(_shutdown()));
+    return const NearbyReceiveState();
+  }
+
+  Future<void> start() async {
+    if (_started) return;
+    _started = true;
+    _cancelled = false;
+    state = const NearbyReceiveState(phase: NearbyReceivePhase.starting);
+    try {
+      final identity = await ref.read(lanIdentityStoreProvider).loadOrCreate();
+      final root = await ref.read(lanCheckpointRootProvider.future);
+      await root.create(recursive: true);
+      final store = LanCheckpointStore(root: root);
+      final deviceName = 'LynkShare ${identity.id.substring(0, 4)}';
+      final code = _randomCode();
+      final server = await LanReceiverServer.start(
+        identity: identity,
+        deviceName: deviceName,
+        code: code,
+      );
+      _server = server;
+      final platform = ref.read(lanPlatformProvider);
+      final discovery = LanDiscoveryService(
+        transport: UdpLanDiscoveryTransport(),
+        deviceId: identity.id,
+        deviceName: deviceName,
+        dataPort: server.port,
+        platform: platform,
+      );
+      _discovery = discovery;
+      try {
+        await discovery.startAdvertising();
+      } catch (_) {
+        // The mDNS and QR/manual paths remain usable.
+      }
+      final mdns = LanMdnsService(
+        transport: UdpLanMdnsTransport(),
+        deviceId: identity.id,
+        deviceName: deviceName,
+        dataPort: server.port,
+        platform: platform,
+      );
+      _mdns = mdns;
+      try {
+        await mdns.startAdvertising();
+      } catch (_) {
+        // UDP discovery remains usable.
+      }
+      state = NearbyReceiveState(
+        phase: NearbyReceivePhase.waiting,
+        code: code,
+        deviceName: deviceName,
+      );
+      unawaited(_acceptLoop(store));
+    } catch (e) {
+      state = NearbyReceiveState(
+        phase: NearbyReceivePhase.failed,
+        errorMessage: _message(e),
+      );
+      await _shutdown();
+    }
+  }
+
+  void acceptOffer() {
+    if (_offerDecision == null) return;
+    _offerDecision!.complete(true);
+    _offerDecision = null;
+    final offer = state.offer;
+    if (offer != null) {
+      state = state.copyWith(phase: NearbyReceivePhase.transferring);
+      _foreground = ref.read(lanForegroundServiceProvider);
+      unawaited(
+        _foreground!.start(
+          text:
+              'Receiving ${offer.fileCount} file${offer.fileCount == 1 ? '' : 's'}',
+        ),
+      );
+    }
+  }
+
+  void declineOffer() {
+    _offerDecision?.complete(false);
+    _offerDecision = null;
+  }
+
+  Future<void> cancel() async {
+    _cancelled = true;
+    _offerDecision?.complete(false);
+    _offerDecision = null;
+    await _shutdown();
+    state = const NearbyReceiveState();
+  }
+
+  Future<void> _acceptLoop(LanCheckpointStore store) async {
+    final LanTransferForegroundService foreground =
+        _foreground ?? ref.read(lanForegroundServiceProvider);
+    _foreground = foreground;
+    try {
+      final channel = await _server!.accept();
+      _channel = channel;
+      final peerId = channel.peerId;
+      if (peerId == null) {
+        throw LanProtocolException(
+          LanErrorCode.protocol,
+          'The sender identity was not established.',
+        );
+      }
+      final receiver = LanReceiverEngine(
+        channel: channel,
+        store: store,
+        publisher: ref.read(lanFilePublisherProvider),
+        peerId: peerId,
+        freeSpace: ref.read(lanFreeSpaceProvider),
+      );
+      final result = await receiver.run(
+        onOffer: (offer) {
+          _offerDecision = Completer<bool>();
+          state = state.copyWith(phase: NearbyReceivePhase.offer, offer: offer);
+          return _offerDecision!.future;
+        },
+        onProgress: (progress) {
+          final fraction = progress.totalBytes == 0
+              ? 0.0
+              : progress.bytesReceived / progress.totalBytes;
+          state = state.copyWith(
+            phase: NearbyReceivePhase.transferring,
+            progress: fraction,
+          );
+          unawaited(
+            foreground.update(
+              text: 'Receiving files',
+              progress: progress.bytesReceived,
+              max: progress.totalBytes,
+            ),
+          );
+        },
+      );
+      state = state.copyWith(
+        phase: NearbyReceivePhase.completed,
+        progress: 1,
+        published: result.published,
+        errorMessage: null,
+      );
+    } catch (e) {
+      if (!_cancelled) {
+        state = state.copyWith(
+          phase: NearbyReceivePhase.failed,
+          errorMessage: _message(e),
+        );
+      }
+    } finally {
+      await foreground.stop();
+      await _stopAdvertising();
+    }
+  }
+
+  Future<void> _stopAdvertising() async {
+    await _discovery?.stop();
+    _discovery = null;
+    await _mdns?.stop();
+    _mdns = null;
+    await _server?.close();
+    _server = null;
+  }
+
+  Future<void> _shutdown() async {
+    await _channel?.close();
+    _channel = null;
+    await _stopAdvertising();
+    await _foreground?.stop();
+    _foreground = null;
+    _started = false;
+  }
+
+  String _message(Object error) {
+    if (error is LanProtocolException) return error.message;
+    return 'Nearby transfer failed. Please try again.';
+  }
+
+  static String _randomCode() =>
+      Random.secure().nextInt(1000000).toString().padLeft(6, '0');
+}

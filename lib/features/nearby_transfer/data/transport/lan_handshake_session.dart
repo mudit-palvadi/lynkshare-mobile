@@ -75,7 +75,11 @@ class LanHandshakeInitiator {
         );
       }
       await iterator.cancel();
-      return LanSecureChannel(channel: channel, cipher: keys.senderCipher());
+      return LanSecureChannel(
+        channel: channel,
+        cipher: keys.senderCipher(),
+        peerId: ack.from.id,
+      );
     } catch (_) {
       await iterator.cancel();
       await channel.close();
@@ -166,7 +170,11 @@ class LanHandshakeResponder {
         LanMessageCodec.encode(LanAuthOk(tag: keys.receiverAuthTag)),
       );
       await iterator.cancel();
-      return LanSecureChannel(channel: channel, cipher: keys.receiverCipher());
+      return LanSecureChannel(
+        channel: channel,
+        cipher: keys.receiverCipher(),
+        peerId: hello.from.id,
+      );
     } catch (_) {
       await iterator.cancel();
       await channel.close();
