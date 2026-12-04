@@ -111,6 +111,14 @@ class _Waiting extends ConsumerWidget {
           'New senders will show a matching code here. Trusted devices skip it.',
           textAlign: TextAlign.center,
         ),
+        if (state.errorMessage != null) ...[
+          const SizedBox(height: 12),
+          Text(
+            state.errorMessage!,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
         if (state.connectionAddress != null) ...[
           const SizedBox(height: 20),
           const Text(

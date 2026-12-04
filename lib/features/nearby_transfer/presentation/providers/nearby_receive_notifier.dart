@@ -192,7 +192,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     return const NearbyReceiveState();
   }
 
-  Future<void> start() async {
+  Future<void> start({String? notice}) async {
     if (_started) return;
     _started = true;
     _cancelled = false;
@@ -272,6 +272,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         phase: NearbyReceivePhase.waiting,
         deviceName: deviceName,
         connectionAddress: connectionAddress,
+        errorMessage: notice,
       );
       unawaited(_acceptLoop(store));
     } catch (e) {
@@ -335,6 +336,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     final LanTransferForegroundService foreground =
         _foreground ?? ref.read(lanForegroundServiceProvider);
     _foreground = foreground;
+    var restart = false;
     try {
       while (!_cancelled) {
         final LanSecureChannel channel;
@@ -446,10 +448,14 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       }
     } catch (e) {
       if (!_cancelled) {
-        state = state.copyWith(
-          phase: NearbyReceivePhase.failed,
-          errorMessage: _message(e),
-        );
+        if (_canAutoRestart(e)) {
+          restart = true;
+        } else {
+          state = state.copyWith(
+            phase: NearbyReceivePhase.failed,
+            errorMessage: _message(e),
+          );
+        }
       }
     } finally {
       await _channel?.close();
@@ -457,7 +463,22 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       await foreground.stop();
       await _stopAdvertising();
       _started = false;
+      if (restart && !_cancelled) {
+        unawaited(
+          start(notice: 'Connection lost. Waiting for the sender to resume...'),
+        );
+      }
     }
+  }
+
+  bool _canAutoRestart(Object error) {
+    if (error is LanProtocolException) {
+      return error.retryable &&
+          error.code != LanErrorCode.cancelled &&
+          error.code != LanErrorCode.noSpace &&
+          error.code != LanErrorCode.receipt;
+    }
+    return error is SocketException || error is TimeoutException;
   }
 
   Future<void> _recordReceived(
