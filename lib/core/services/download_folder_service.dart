@@ -7,9 +7,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// path, so the folder is picked once through the storage access framework and
 /// its tree URI is kept. Every finished file is then copied into it by the
 /// native side, which holds the grant.
+class PublishedFile {
+  const PublishedFile({required this.uri, required this.name});
+
+  final String uri;
+  final String name;
+}
+
 class DownloadFolderService {
   DownloadFolderService({MethodChannel? channel})
-      : _channel = channel ?? const MethodChannel(channelName);
+    : _channel = channel ?? const MethodChannel(channelName);
 
   static const String channelName = 'lynk/storage';
   static const String _treeKey = 'lynk_download_tree_uri';
@@ -49,6 +56,28 @@ class DownloadFolderService {
       'fileName': fileName,
       'mimeType': mimeTypeFor(fileName),
     });
+  }
+
+  /// Copies [sourcePath] into the chosen folder and returns the actual,
+  /// collision-safe document name chosen by the provider.
+  Future<PublishedFile?> publishNamed({
+    required String sourcePath,
+    required String fileName,
+  }) async {
+    final tree = await treeUri();
+    if (tree == null) return null;
+    final result = await _channel
+        .invokeMapMethod<String, Object?>('publishNamed', {
+          'treeUri': tree,
+          'sourcePath': sourcePath,
+          'fileName': fileName,
+          'mimeType': mimeTypeFor(fileName),
+        });
+    if (result == null) return null;
+    final uri = result['uri'] as String?;
+    final name = result['name'] as String?;
+    if (uri == null || name == null) return null;
+    return PublishedFile(uri: uri, name: name);
   }
 
   /// Opens a delivered document with whatever app handles its type.

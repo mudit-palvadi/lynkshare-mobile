@@ -7,7 +7,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.StatFs
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import android.system.Os
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -25,7 +28,9 @@ class MainActivity : FlutterActivity() {
     private val lanChannelName = "lynk/lan"
     private val pickRequestCode = 0x5949
     private val localNetworkRequestCode = 0x594a
+    private val filePickRequestCode = 0x594b
     private var pendingPick: MethodChannel.Result? = null
+    private var pendingFilePick: MethodChannel.Result? = null
     private var pendingLocalNetworkPermission: MethodChannel.Result? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var multicastRefCount = 0
@@ -52,6 +57,13 @@ class MainActivity : FlutterActivity() {
                         mimeType = call.argument<String>("mimeType"),
                         result = result,
                     )
+                    "publishNamed" -> publishNamed(
+                        treeUri = call.argument<String>("treeUri"),
+                        sourcePath = call.argument<String>("sourcePath"),
+                        fileName = call.argument<String>("fileName"),
+                        mimeType = call.argument<String>("mimeType"),
+                        result = result,
+                    )
                     "open" -> openDocument(call.argument<String>("uri"), result)
                     else -> result.notImplemented()
                 }
@@ -63,6 +75,17 @@ class MainActivity : FlutterActivity() {
                     "ensureLocalNetworkPermission" -> ensureLocalNetworkPermission(result)
                     "acquireMulticastLock" -> acquireMulticastLock(result)
                     "releaseMulticastLock" -> releaseMulticastLock(result)
+                    "pickFiles" -> pickFiles(result)
+                    "readAt" -> readAt(
+                        uri = call.argument<String>("uri"),
+                        offset = call.argument<Int>("offset") ?: -1,
+                        length = call.argument<Int>("length") ?: -1,
+                        result = result,
+                    )
+                    "availableBytes" -> availableBytes(
+                        call.argument<String>("path"),
+                        result,
+                    )
                     else -> result.notImplemented()
                 }
             }
@@ -139,6 +162,143 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun pickFiles(result: MethodChannel.Result) {
+        if (pendingFilePick != null) {
+            result.error("busy", "A file picker is already open", null)
+            return
+        }
+        pendingFilePick = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+            )
+        }
+        try {
+            startActivityForResult(intent, filePickRequestCode)
+        } catch (e: Exception) {
+            pendingFilePick = null
+            result.error("unavailable", e.message, null)
+        }
+    }
+
+    private fun handleFilePick(resultCode: Int, data: Intent?) {
+        val result = pendingFilePick ?: return
+        pendingFilePick = null
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            result.success(emptyList<Map<String, Any?>>())
+            return
+        }
+
+        val uris = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null) {
+            for (index in 0 until clip.itemCount) {
+                uris.add(clip.getItemAt(index).uri)
+            }
+        } else {
+            data.data?.let { uris.add(it) }
+        }
+        result.success(uris.mapNotNull { describeUri(it) })
+    }
+
+    private fun describeUri(uri: Uri): Map<String, Any?>? {
+        return try {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            } catch (_: SecurityException) {
+                // Some providers do not offer a persistable grant.
+            }
+            val name =
+                queryOpenableColumn(uri, OpenableColumns.DISPLAY_NAME)
+                    ?: uri.lastPathSegment
+                    ?: "file"
+            val queriedSize = queryOpenableColumn(uri, OpenableColumns.SIZE)?.toLongOrNull()
+            val size =
+                queriedSize
+                    ?: contentResolver.openFileDescriptor(uri, "r")?.use {
+                        it.statSize
+                    }
+            // A file whose size cannot be established cannot be offered: the
+            // manifest and resumable hashes need the exact byte count.
+            if (size == null || size < 0) return null
+            mapOf(
+                "uri" to uri.toString(),
+                "name" to name,
+                "size" to size,
+                "mime" to (contentResolver.getType(uri) ?: "application/octet-stream"),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun queryOpenableColumn(uri: Uri, column: String): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+                val index = cursor.getColumnIndex(column)
+                if (index < 0 || !cursor.moveToFirst()) return null
+                cursor.getString(index)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readAt(
+        uri: String?,
+        offset: Int,
+        length: Int,
+        result: MethodChannel.Result,
+    ) {
+        if (uri == null || offset < 0 || length < 0 || length > 4 * 1024 * 1024) {
+            result.error("bad_args", "uri, offset and length are required", null)
+            return
+        }
+        try {
+            val descriptor =
+                contentResolver.openFileDescriptor(Uri.parse(uri), "r")
+                    ?: throw IllegalStateException("The file could not be opened")
+            descriptor.use {
+                val bytes = ByteArray(length)
+                var read = 0
+                while (read < length) {
+                    val count =
+                        Os.pread(
+                            it.fileDescriptor,
+                            bytes,
+                            read,
+                            length - read,
+                            offset.toLong() + read,
+                        )
+                    if (count <= 0) break
+                    read += count
+                }
+                result.success(if (read == length) bytes else bytes.copyOf(read))
+            }
+        } catch (e: Exception) {
+            result.error("read_failed", e.message, null)
+        }
+    }
+
+    private fun availableBytes(path: String?, result: MethodChannel.Result) {
+        if (path == null) {
+            result.error("bad_args", "path is required", null)
+            return
+        }
+        try {
+            result.success(StatFs(path).availableBytes)
+        } catch (e: Exception) {
+            result.error("stat_failed", e.message, null)
+        }
+    }
+
     private fun pickFolder(result: MethodChannel.Result) {
         if (pendingPick != null) {
             result.error("busy", "A folder picker is already open", null)
@@ -161,6 +321,10 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == filePickRequestCode) {
+            handleFilePick(resultCode, data)
+            return
+        }
         if (requestCode != pickRequestCode) {
             super.onActivityResult(requestCode, resultCode, data)
             return
@@ -198,28 +362,62 @@ class MainActivity : FlutterActivity() {
             return
         }
         try {
-            val tree = Uri.parse(treeUri)
-            val parentId = DocumentsContract.getTreeDocumentId(tree)
-            val parent = DocumentsContract.buildDocumentUriUsingTree(tree, parentId)
-            // A second file with the same name would replace the first one in
-            // folders whose provider does not rename it, so the name is made
-            // unique against the children the folder already has.
-            val uniqueName = uniqueChildName(tree, parentId, fileName)
-            val document = DocumentsContract.createDocument(
-                contentResolver,
-                parent,
-                mimeType ?: "application/octet-stream",
-                uniqueName,
-            ) ?: throw IllegalStateException("The folder refused the file")
-
-            contentResolver.openOutputStream(document, "w").use { output ->
-                if (output == null) throw IllegalStateException("The folder is not writable")
-                File(sourcePath).inputStream().use { input -> input.copyTo(output) }
-            }
-            result.success(document.toString())
+            val published = copyToTree(treeUri, sourcePath, fileName, mimeType)
+            result.success(published.first.toString())
         } catch (e: Exception) {
             result.error("publish_failed", e.message, null)
         }
+    }
+
+    private fun publishNamed(
+        treeUri: String?,
+        sourcePath: String?,
+        fileName: String?,
+        mimeType: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (treeUri == null || sourcePath == null || fileName == null) {
+            result.error("bad_args", "treeUri, sourcePath and fileName are required", null)
+            return
+        }
+        try {
+            val published = copyToTree(treeUri, sourcePath, fileName, mimeType)
+            result.success(
+                mapOf(
+                    "uri" to published.first.toString(),
+                    "name" to published.second,
+                ),
+            )
+        } catch (e: Exception) {
+            result.error("publish_failed", e.message, null)
+        }
+    }
+
+    private fun copyToTree(
+        treeUri: String,
+        sourcePath: String,
+        fileName: String,
+        mimeType: String?,
+    ): Pair<Uri, String> {
+        val tree = Uri.parse(treeUri)
+        val parentId = DocumentsContract.getTreeDocumentId(tree)
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, parentId)
+        // A second file with the same name would replace the first one in
+        // folders whose provider does not rename it, so the name is made
+        // unique against the children the folder already has.
+        val uniqueName = uniqueChildName(tree, parentId, fileName)
+        val document = DocumentsContract.createDocument(
+            contentResolver,
+            parent,
+            mimeType ?: "application/octet-stream",
+            uniqueName,
+        ) ?: throw IllegalStateException("The folder refused the file")
+
+        contentResolver.openOutputStream(document, "w").use { output ->
+            if (output == null) throw IllegalStateException("The folder is not writable")
+            File(sourcePath).inputStream().use { input -> input.copyTo(output) }
+        }
+        return document to uniqueName
     }
 
     /**
