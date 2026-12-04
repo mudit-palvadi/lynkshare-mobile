@@ -150,6 +150,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   Uint8List? _completedPeerKey;
   Map<String, Uint8List> _trustedKeys = const {};
   PreparedLanTransfer? _prepared;
+  int _autoResumeAttempts = 0;
   bool _cancelled = false;
   bool _codeRejected = false;
 
@@ -259,6 +260,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     _codeRejected = false;
     _completedPeerKey = null;
     _prepared = null;
+    _autoResumeAttempts = 0;
     state = NearbySendState(
       phase: NearbySendPhase.preparing,
       files: state.files,
@@ -303,13 +305,19 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   }
 
   Future<void> resume() async {
+    _autoResumeAttempts = 0;
+    await _resume(auto: false);
+  }
+
+  Future<void> _resume({required bool auto}) async {
     final prepared = _prepared;
     final previous = state.selectedPeer;
     if (prepared == null ||
         previous == null ||
         previous.id.startsWith('manual:') ||
         state.phase == NearbySendPhase.transferring ||
-        state.phase == NearbySendPhase.preparing) {
+        (!auto && state.phase == NearbySendPhase.preparing) ||
+        (auto && state.phase != NearbySendPhase.preparing)) {
       return;
     }
     _cancelled = false;
@@ -340,17 +348,11 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
         }
       }
       if (target == null) {
-        state = NearbySendState(
-          phase: NearbySendPhase.failed,
-          files: state.files,
-          peers: state.peers,
-          selectedPeer: previous,
-          canResume: true,
-          errorMessage:
-              'Receiver not found. Open Receive nearby on the other phone, '
-              'then resume.',
+        throw LanProtocolException(
+          LanErrorCode.timeout,
+          'Receiver not found. Open Receive nearby on the other phone, '
+          'then resume.',
         );
-        return;
       }
       final identity = await _ensureIdentity();
       if (_cancelled) return;
@@ -463,6 +465,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     }
     if (_cancelled) return;
     _prepared = null;
+    _autoResumeAttempts = 0;
     state = NearbySendState(
       phase: NearbySendPhase.completed,
       files: state.files,
@@ -517,25 +520,57 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       return;
     }
     final peer = state.selectedPeer;
+    final resumable =
+        _prepared != null &&
+        peer != null &&
+        !peer.id.startsWith('manual:') &&
+        _isRetryable(error);
+    if (resumable && _canAutoRetry(error) && _autoResumeAttempts < 3) {
+      _autoResumeAttempts++;
+      state = NearbySendState(
+        phase: NearbySendPhase.preparing,
+        files: state.files,
+        peers: state.peers,
+        selectedPeer: peer,
+        errorMessage: _autoResumeAttempts == 1
+            ? 'Connection lost. Reconnecting...'
+            : 'Reconnecting (attempt $_autoResumeAttempts of 3)...',
+      );
+      unawaited(_scheduleAutoResume());
+      return;
+    }
     state = NearbySendState(
       phase: NearbySendPhase.failed,
       files: state.files,
       peers: state.peers,
       selectedPeer: peer,
-      canResume:
-          _prepared != null &&
-          peer != null &&
-          !peer.id.startsWith('manual:') &&
-          _isRetryable(error),
+      canResume: resumable,
       errorMessage: _message(error),
     );
   }
 
+  Future<void> _scheduleAutoResume() async {
+    final attempt = _autoResumeAttempts;
+    await Future<void>.delayed(Duration(seconds: attempt));
+    if (_cancelled || state.phase != NearbySendPhase.preparing) return;
+    await _resume(auto: true);
+  }
+
   bool _isRetryable(Object error) {
     if (error is LanProtocolException) {
-      return error.retryable && error.code != LanErrorCode.cancelled;
+      return error.retryable &&
+          error.code != LanErrorCode.cancelled &&
+          error.code != LanErrorCode.receipt;
     }
     return error is SocketException || error is TimeoutException;
+  }
+
+  bool _canAutoRetry(Object error) {
+    if (error is LanProtocolException) {
+      return error.code != LanErrorCode.noSpace &&
+          error.code != LanErrorCode.code;
+    }
+    return true;
   }
 
   Future<void> _finishTransport() async {

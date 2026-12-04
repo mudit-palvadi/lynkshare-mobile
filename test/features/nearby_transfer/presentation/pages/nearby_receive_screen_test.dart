@@ -17,7 +17,7 @@ class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
   NearbyReceiveState build() => initial;
 
   @override
-  Future<void> start() async {}
+  Future<void> start({String? notice}) async {}
 
   @override
   Future<void> trustPeer({bool autoAccept = false}) async {
@@ -69,6 +69,22 @@ void main() {
     expect(find.text('192.168.1.8:45454'), findsOneWidget);
     expect(
       find.text('Enter the address on the sender screen.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('shows a reconnect notice while waiting', (tester) async {
+    await pumpScreen(
+      tester,
+      const NearbyReceiveState(
+        phase: NearbyReceivePhase.waiting,
+        deviceName: 'Pixel 8',
+        errorMessage: 'Connection lost. Waiting for the sender to resume...',
+      ),
+    );
+
+    expect(
+      find.text('Connection lost. Waiting for the sender to resume...'),
       findsOneWidget,
     );
   });
