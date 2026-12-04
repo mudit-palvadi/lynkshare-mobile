@@ -70,6 +70,26 @@ void main() {
     expect(await gate().isFreeWindowOpen(), isTrue);
   });
 
+  test('an offline transfer starts without an ad or a free window', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{firstKey: true});
+    final recorder = _Recorder();
+    var allowed = false;
+
+    await TransferAdGate(
+      gate: gate(),
+      showCloudAd: recorder.cloud,
+      showP2pAd: recorder.p2p,
+    ).start(
+      p2p: true,
+      online: false,
+      onAllowed: () => allowed = true,
+    );
+
+    expect(recorder.calls, isEmpty);
+    expect(allowed, isTrue);
+    expect(await gate().isFreeWindowOpen(), isFalse);
+  });
+
   test('shows the cloud ad when the window is closed', () async {
     SharedPreferences.setMockInitialValues(<String, Object>{firstKey: true});
     final recorder = _Recorder();

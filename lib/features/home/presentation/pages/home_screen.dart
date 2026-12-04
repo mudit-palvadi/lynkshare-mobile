@@ -259,6 +259,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     ),
     const SizedBox(height: 24),
     _ActionCard(
+      icon: Icons.near_me_rounded,
+      title: 'Send nearby',
+      subtitle: 'Same Wi-Fi or hotspot. Pick a phone and send.',
+      onTap: () => context.push('/nearby-send'),
+    ),
+    const SizedBox(height: 12),
+    _ActionCard(
       icon: Icons.qr_code_scanner_rounded,
       title: 'Receiver has a QR?',
       subtitle: 'Scan the receiving QR, then choose files.',

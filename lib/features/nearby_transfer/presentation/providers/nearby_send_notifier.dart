@@ -1,0 +1,468 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../core/services/transfer_ad_gate.dart';
+import '../../data/crypto/lan_crypto.dart';
+import '../../data/discovery/lan_discovery.dart';
+import '../../data/discovery/lan_discovery_service.dart';
+import '../../data/discovery/lan_mdns.dart';
+import '../../data/discovery/lan_mdns_service.dart';
+import '../../data/protocol/lan_messages.dart';
+import '../../data/protocol/lan_protocol.dart';
+import '../../data/storage/lan_file_source.dart';
+import '../../data/transport/lan_foreground_service.dart';
+import '../../data/transport/lan_secure_channel.dart';
+import '../../data/transport/lan_server.dart';
+import '../../data/transport/lan_transfer_engine.dart';
+import '../../data/transport/lan_transfer_preparer.dart';
+import 'nearby_receive_notifier.dart';
+
+final lanSafPickerProvider = Provider<LanSafPicker>(
+  (ref) => MethodChannelLanSafPicker(),
+);
+
+final nearbySendProvider =
+    NotifierProvider.autoDispose<NearbySendNotifier, NearbySendState>(
+      NearbySendNotifier.new,
+    );
+
+enum NearbySendPhase {
+  idle,
+  picked,
+  scanning,
+  pairing,
+  preparing,
+  transferring,
+  completed,
+  failed,
+}
+
+class NearbyPeer extends Equatable {
+  const NearbyPeer({
+    required this.id,
+    required this.name,
+    required this.address,
+    required this.port,
+  });
+
+  final String id;
+  final String name;
+  final String address;
+  final int port;
+
+  @override
+  List<Object?> get props => [id, name, address, port];
+}
+
+class NearbySendState extends Equatable {
+  const NearbySendState({
+    this.phase = NearbySendPhase.idle,
+    this.files = const [],
+    this.peers = const [],
+    this.selectedPeer,
+    this.pairingCode,
+    this.progress = 0,
+    this.result,
+    this.errorMessage,
+  });
+
+  final NearbySendPhase phase;
+  final List<LanSafFile> files;
+  final List<NearbyPeer> peers;
+  final NearbyPeer? selectedPeer;
+  final String? pairingCode;
+  final double progress;
+  final LanSendResult? result;
+  final String? errorMessage;
+
+  NearbySendState copyWith({
+    NearbySendPhase? phase,
+    List<LanSafFile>? files,
+    List<NearbyPeer>? peers,
+    NearbyPeer? selectedPeer,
+    String? pairingCode,
+    double? progress,
+    LanSendResult? result,
+    String? errorMessage,
+  }) => NearbySendState(
+    phase: phase ?? this.phase,
+    files: files ?? this.files,
+    peers: peers ?? this.peers,
+    selectedPeer: selectedPeer ?? this.selectedPeer,
+    pairingCode: pairingCode ?? this.pairingCode,
+    progress: progress ?? this.progress,
+    result: result ?? this.result,
+    errorMessage: errorMessage ?? this.errorMessage,
+  );
+
+  @override
+  List<Object?> get props => [
+    phase,
+    files,
+    peers,
+    selectedPeer,
+    pairingCode,
+    progress,
+    result,
+    errorMessage,
+  ];
+}
+
+class NearbySendNotifier extends Notifier<NearbySendState> {
+  LanIdentity? _identity;
+  List<LanSafFileSource> _sources = const [];
+  LanDiscoveryService? _discovery;
+  LanMdnsService? _mdns;
+  StreamSubscription<List<LanDiscoveryPeer>>? _discoverySub;
+  StreamSubscription<List<LanMdnsPeer>>? _mdnsSub;
+  LanSecureChannel? _channel;
+  LanTransferForegroundService? _foreground;
+  Completer<bool>? _codeDecision;
+  bool _cancelled = false;
+  bool _codeRejected = false;
+
+  @override
+  NearbySendState build() {
+    ref.onDispose(() => unawaited(_shutdown()));
+    return const NearbySendState();
+  }
+
+  Future<void> pickFiles() async {
+    final picker = ref.read(lanSafPickerProvider);
+    try {
+      final files = await picker.pickFiles();
+      if (files.isEmpty) return;
+      if (files.length > LanLimits.maxFiles) {
+        state = state.copyWith(
+          phase: NearbySendPhase.failed,
+          errorMessage:
+              'A transfer can contain at most ${LanLimits.maxFiles} files.',
+        );
+        return;
+      }
+      await _closeSources();
+      _sources = [
+        for (final file in files) LanSafFileSource(file: file, picker: picker),
+      ];
+      state = NearbySendState(phase: NearbySendPhase.picked, files: files);
+    } catch (e) {
+      state = state.copyWith(
+        phase: NearbySendPhase.failed,
+        errorMessage: _message(e),
+      );
+    }
+  }
+
+  Future<void> startScan() async {
+    if (_sources.isEmpty) return;
+    state = NearbySendState(
+      phase: NearbySendPhase.scanning,
+      files: state.files,
+    );
+    try {
+      await _ensureDiscovery();
+      // UDP and mDNS are independent discovery paths; one being blocked by
+      // the network must not discard peers found by the other.
+      try {
+        await _discovery!.scan();
+      } catch (_) {}
+      try {
+        await _mdns!.scan();
+      } catch (_) {}
+      if (state.phase == NearbySendPhase.scanning) {
+        state = state.copyWith(phase: NearbySendPhase.picked);
+      }
+    } catch (e) {
+      state = state.copyWith(
+        phase: NearbySendPhase.failed,
+        errorMessage: _message(e),
+      );
+    }
+  }
+
+  Future<void> cancelScan() async {
+    await _stopDiscovery();
+    if (state.phase == NearbySendPhase.scanning) {
+      state = NearbySendState(
+        phase: NearbySendPhase.picked,
+        files: state.files,
+        peers: state.peers,
+      );
+    }
+  }
+
+  Future<void> selectPeer(NearbyPeer peer) async {
+    if (state.phase == NearbySendPhase.pairing ||
+        state.phase == NearbySendPhase.preparing ||
+        state.phase == NearbySendPhase.transferring) {
+      return;
+    }
+    _cancelled = false;
+    _codeRejected = false;
+    state = state.copyWith(
+      phase: NearbySendPhase.preparing,
+      selectedPeer: peer,
+      pairingCode: null,
+      progress: 0,
+      errorMessage: null,
+    );
+
+    final allowed = await _showAd();
+    if (!allowed) {
+      state = NearbySendState(
+        phase: NearbySendPhase.picked,
+        files: state.files,
+        peers: state.peers,
+        errorMessage: 'The transfer was not started.',
+      );
+      return;
+    }
+
+    try {
+      await _ensureDiscovery();
+      final identity = _identity!;
+      final prepared = await LanTransferPreparer.prepare(
+        transferId: _randomBytes(16),
+        sources: _sources,
+        onProgress: (fileIndex, processed, total) {
+          if (total == 0) return;
+          state = state.copyWith(
+            phase: NearbySendPhase.preparing,
+            progress: processed / total,
+          );
+        },
+      );
+
+      final channel = await LanSenderConnector.connect(
+        host: peer.address,
+        port: peer.port,
+        identity: identity,
+        deviceName: _deviceName(identity),
+        mode: LanPairingMode.code,
+        confirmCode: _confirmCode,
+      );
+      _channel = channel;
+      final foreground = ref.read(lanForegroundServiceProvider);
+      _foreground = foreground;
+      await foreground.start(text: 'Sending nearby files');
+      state = state.copyWith(
+        phase: NearbySendPhase.transferring,
+        pairingCode: null,
+        progress: 0,
+      );
+
+      final sender = LanSenderEngine(channel: channel, prepared: prepared);
+      final result = await sender.run(
+        isCancelled: () => _cancelled,
+        onProgress: (progress) {
+          final fraction = progress.totalBytes == 0
+              ? 0.0
+              : progress.bytesSent / progress.totalBytes;
+          state = state.copyWith(
+            phase: NearbySendPhase.transferring,
+            progress: fraction,
+          );
+          unawaited(
+            foreground.update(
+              text: 'Sending files',
+              progress: progress.bytesSent,
+              max: progress.totalBytes,
+            ),
+          );
+        },
+      );
+      state = NearbySendState(
+        phase: NearbySendPhase.completed,
+        files: state.files,
+        peers: state.peers,
+        selectedPeer: peer,
+        progress: 1,
+        result: result,
+      );
+    } catch (e) {
+      if (_cancelled) {
+        return;
+      }
+      if (_codeRejected) {
+        state = NearbySendState(
+          phase: NearbySendPhase.picked,
+          files: state.files,
+          errorMessage: 'The pairing code was not confirmed.',
+        );
+        return;
+      }
+      state = state.copyWith(
+        phase: NearbySendPhase.failed,
+        errorMessage: _message(e),
+      );
+    } finally {
+      await _foreground?.stop();
+      _foreground = null;
+      await _stopDiscovery();
+    }
+  }
+
+  void acceptCode() {
+    _codeDecision?.complete(true);
+    _codeDecision = null;
+  }
+
+  void rejectCode() {
+    _codeRejected = true;
+    _codeDecision?.complete(false);
+    _codeDecision = null;
+  }
+
+  Future<void> cancel() async {
+    _cancelled = true;
+    _codeRejected = false;
+    _codeDecision?.complete(false);
+    _codeDecision = null;
+    await _shutdown();
+    state = const NearbySendState();
+  }
+
+  Future<void> reset() async {
+    await _shutdown();
+    state = const NearbySendState();
+  }
+
+  Future<bool> _confirmCode(String code, LanPeerInfo receiver) {
+    _codeDecision = Completer<bool>();
+    state = state.copyWith(
+      phase: NearbySendPhase.pairing,
+      pairingCode: code,
+      selectedPeer: NearbyPeer(
+        id: receiver.id,
+        name: receiver.name,
+        address: state.selectedPeer?.address ?? '',
+        port: state.selectedPeer?.port ?? 0,
+      ),
+    );
+    return _codeDecision!.future;
+  }
+
+  Future<bool> _showAd() async {
+    var allowed = false;
+    await TransferAdGate().start(
+      p2p: true,
+      online: await _isOnline(),
+      onAllowed: () => allowed = true,
+    );
+    return allowed;
+  }
+
+  Future<void> _ensureDiscovery() async {
+    if (_discovery != null) return;
+    final identity = await ref.read(lanIdentityStoreProvider).loadOrCreate();
+    _identity = identity;
+    final platform = ref.read(lanPlatformProvider);
+    final deviceName = _deviceName(identity);
+    final discovery = LanDiscoveryService(
+      transport: UdpLanDiscoveryTransport(),
+      deviceId: identity.id,
+      deviceName: deviceName,
+      dataPort: 1,
+      platform: platform,
+    );
+    _discovery = discovery;
+    _discoverySub = discovery.changes.listen((peers) {
+      for (final peer in peers) {
+        _upsertPeer(
+          NearbyPeer(
+            id: peer.id,
+            name: peer.name,
+            address: peer.address.address,
+            port: peer.port,
+          ),
+        );
+      }
+    });
+    final mdns = LanMdnsService(
+      transport: UdpLanMdnsTransport(),
+      deviceId: identity.id,
+      deviceName: deviceName,
+      dataPort: 1,
+      platform: platform,
+    );
+    _mdns = mdns;
+    _mdnsSub = mdns.changes.listen((peers) {
+      for (final peer in peers) {
+        _upsertPeer(
+          NearbyPeer(
+            id: peer.id,
+            name: peer.name,
+            address: peer.address.address,
+            port: peer.port,
+          ),
+        );
+      }
+    });
+  }
+
+  void _upsertPeer(NearbyPeer peer) {
+    final peers = [peer, ...state.peers.where((item) => item.id != peer.id)]
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    state = state.copyWith(peers: peers);
+  }
+
+  Future<void> _stopDiscovery() async {
+    await _discoverySub?.cancel();
+    _discoverySub = null;
+    await _mdnsSub?.cancel();
+    _mdnsSub = null;
+    await _discovery?.stop();
+    _discovery = null;
+    await _mdns?.stop();
+    _mdns = null;
+  }
+
+  Future<void> _closeSources() async {
+    final sources = _sources;
+    _sources = const [];
+    for (final source in sources) {
+      await source.close();
+    }
+  }
+
+  Future<void> _shutdown() async {
+    await _channel?.close();
+    _channel = null;
+    await _stopDiscovery();
+    await _foreground?.stop();
+    _foreground = null;
+    await _closeSources();
+    _identity = null;
+  }
+
+  Future<bool> _isOnline() async {
+    try {
+      final result = await InternetAddress.lookup(
+        'example.com',
+      ).timeout(const Duration(milliseconds: 1500));
+      return result.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String _deviceName(LanIdentity identity) =>
+      'LynkShare ${identity.id.substring(0, 4)}';
+
+  String _message(Object error) {
+    if (error is LanProtocolException) return error.message;
+    return 'Nearby transfer failed. Please try again.';
+  }
+
+  Uint8List _randomBytes(int length) {
+    final random = Random.secure();
+    return Uint8List.fromList(
+      List<int>.generate(length, (_) => random.nextInt(256)),
+    );
+  }
+}
