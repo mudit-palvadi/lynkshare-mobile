@@ -470,6 +470,19 @@ class _Failed extends ConsumerWidget {
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 24),
+        if (state.canResume) ...[
+          ElevatedButton.icon(
+            onPressed: () => ref.read(nearbySendProvider.notifier).resume(),
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Resume transfer'),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Open Receive nearby on the other phone before resuming.',
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16),
+        ],
         if (state.files.isNotEmpty) ...[
           ElevatedButton(
             onPressed: () =>
