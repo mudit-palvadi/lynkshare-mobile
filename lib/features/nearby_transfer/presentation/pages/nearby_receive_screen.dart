@@ -110,6 +110,24 @@ class _Waiting extends ConsumerWidget {
           'A matching code will appear here when a sender selects this device.',
           textAlign: TextAlign.center,
         ),
+        if (state.connectionAddress != null) ...[
+          const SizedBox(height: 20),
+          const Text(
+            "Sender can't find this phone in the list?",
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 6),
+          SelectableText(
+            state.connectionAddress!,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Enter the address on the sender screen.',
+            textAlign: TextAlign.center,
+          ),
+        ],
         const SizedBox(height: 28),
         OutlinedButton(
           onPressed: () => ref.read(nearbyReceiveProvider.notifier).cancel(),

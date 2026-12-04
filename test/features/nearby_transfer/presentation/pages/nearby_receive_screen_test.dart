@@ -42,6 +42,7 @@ void main() {
       const NearbyReceiveState(
         phase: NearbyReceivePhase.waiting,
         deviceName: 'Pixel 8',
+        connectionAddress: '192.168.1.8:45454',
       ),
     );
 
@@ -51,6 +52,11 @@ void main() {
       find.text(
         'A matching code will appear here when a sender selects this device.',
       ),
+      findsOneWidget,
+    );
+    expect(find.text('192.168.1.8:45454'), findsOneWidget);
+    expect(
+      find.text('Enter the address on the sender screen.'),
       findsOneWidget,
     );
   });

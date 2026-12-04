@@ -314,9 +314,7 @@ class LanHandshake {
     required LanHello hello,
     required LanHelloAck ack,
   }) {
-    final hash = LanHasher.sha256(
-      _transcriptBytes(hello: hello, ack: ack),
-    );
+    final hash = LanHasher.sha256(_transcriptBytes(hello: hello, ack: ack));
     final value = ((hash[0] << 16) | (hash[1] << 8) | hash[2]) % 1000000;
     return value.toString().padLeft(6, '0');
   }
