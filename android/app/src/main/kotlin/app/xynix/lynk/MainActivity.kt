@@ -1,8 +1,12 @@
 package app.xynix.lynk
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.provider.DocumentsContract
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -18,12 +22,21 @@ import java.io.File
  */
 class MainActivity : FlutterActivity() {
     private val channelName = "lynk/storage"
+    private val lanChannelName = "lynk/lan"
     private val pickRequestCode = 0x5949
+    private val localNetworkRequestCode = 0x594a
     private var pendingPick: MethodChannel.Result? = null
+    private var pendingLocalNetworkPermission: MethodChannel.Result? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var multicastRefCount = 0
 
     private companion object {
         /** The longest name most filesystems accept, in UTF-8 bytes. */
         const val MAX_NAME_BYTES = 255
+
+        /** Android 17's local-network runtime permission. */
+        const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+        const val LOCAL_NETWORK_API = 37
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -43,6 +56,87 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, lanChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "ensureLocalNetworkPermission" -> ensureLocalNetworkPermission(result)
+                    "acquireMulticastLock" -> acquireMulticastLock(result)
+                    "releaseMulticastLock" -> releaseMulticastLock(result)
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    @Suppress("NewApi")
+    private fun ensureLocalNetworkPermission(result: MethodChannel.Result) {
+        // Android 17 only enforces this permission for apps targeting API 37.
+        if (Build.VERSION.SDK_INT < LOCAL_NETWORK_API ||
+            applicationInfo.targetSdkVersion < LOCAL_NETWORK_API
+        ) {
+            result.success(true)
+            return
+        }
+        val granted =
+            checkSelfPermission(LOCAL_NETWORK_PERMISSION) ==
+                PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            result.success(true)
+            return
+        }
+        if (pendingLocalNetworkPermission != null) {
+            result.error("busy", "A local-network permission request is already open", null)
+            return
+        }
+        pendingLocalNetworkPermission = result
+        requestPermissions(arrayOf(LOCAL_NETWORK_PERMISSION), localNetworkRequestCode)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (requestCode == localNetworkRequestCode) {
+            val result = pendingLocalNetworkPermission
+            pendingLocalNetworkPermission = null
+            val granted =
+                grantResults.isNotEmpty() &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED
+            result?.success(granted)
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    private fun acquireMulticastLock(result: MethodChannel.Result) {
+        try {
+            val wifi =
+                applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val lock =
+                multicastLock
+                    ?: wifi.createMulticastLock("lynkshare-lan").apply {
+                        setReferenceCounted(true)
+                    }
+            multicastLock = lock
+            lock.acquire()
+            multicastRefCount++
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("multicast_lock_failed", e.message, null)
+        }
+    }
+
+    private fun releaseMulticastLock(result: MethodChannel.Result) {
+        try {
+            if (multicastRefCount > 0) {
+                multicastLock?.release()
+                multicastRefCount--
+            }
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("multicast_unlock_failed", e.message, null)
+        }
     }
 
     private fun pickFolder(result: MethodChannel.Result) {
