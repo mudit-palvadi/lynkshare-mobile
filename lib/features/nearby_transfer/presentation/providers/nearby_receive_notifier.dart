@@ -127,7 +127,10 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
 
   @override
   NearbyReceiveState build() {
-    ref.onDispose(() => unawaited(_shutdown()));
+    ref.onDispose(() {
+      _cancelled = true;
+      unawaited(_shutdown());
+    });
     return const NearbyReceiveState();
   }
 
@@ -139,6 +142,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     try {
       final identity = await ref.read(lanIdentityStoreProvider).loadOrCreate();
       final root = await ref.read(lanCheckpointRootProvider.future);
+      if (_cancelled) return;
       await root.create(recursive: true);
       final store = LanCheckpointStore(root: root);
       final deviceName = 'LynkShare ${identity.id.substring(0, 4)}';
@@ -153,6 +157,10 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
           );
         },
       );
+      if (_cancelled) {
+        await server.close();
+        return;
+      }
       _server = server;
       final platform = ref.read(lanPlatformProvider);
       final discovery = LanDiscoveryService(
@@ -168,6 +176,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       } catch (_) {
         // The mDNS and QR/manual paths remain usable.
       }
+      if (_cancelled) return;
       final mdns = LanMdnsService(
         transport: UdpLanMdnsTransport(),
         deviceId: identity.id,
@@ -181,16 +190,19 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       } catch (_) {
         // UDP discovery remains usable.
       }
+      if (_cancelled) return;
       state = NearbyReceiveState(
         phase: NearbyReceivePhase.waiting,
         deviceName: deviceName,
       );
       unawaited(_acceptLoop(store));
     } catch (e) {
-      state = NearbyReceiveState(
-        phase: NearbyReceivePhase.failed,
-        errorMessage: _message(e),
-      );
+      if (!_cancelled) {
+        state = NearbyReceiveState(
+          phase: NearbyReceivePhase.failed,
+          errorMessage: _message(e),
+        );
+      }
       await _shutdown();
     }
   }
@@ -253,6 +265,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
           return _offerDecision!.future;
         },
         onProgress: (progress) {
+          if (_cancelled) return;
           final fraction = progress.totalBytes == 0
               ? 0.0
               : progress.bytesReceived / progress.totalBytes;

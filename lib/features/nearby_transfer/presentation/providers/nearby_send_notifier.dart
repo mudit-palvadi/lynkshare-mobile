@@ -128,14 +128,19 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
 
   @override
   NearbySendState build() {
-    ref.onDispose(() => unawaited(_shutdown()));
+    ref.onDispose(() {
+      _cancelled = true;
+      unawaited(_shutdown());
+    });
     return const NearbySendState();
   }
 
   Future<void> pickFiles() async {
+    _cancelled = false;
     final picker = ref.read(lanSafPickerProvider);
     try {
       final files = await picker.pickFiles();
+      if (_cancelled) return;
       if (files.isEmpty) return;
       if (files.length > LanLimits.maxFiles) {
         state = state.copyWith(
@@ -151,15 +156,18 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       ];
       state = NearbySendState(phase: NearbySendPhase.picked, files: files);
     } catch (e) {
-      state = state.copyWith(
-        phase: NearbySendPhase.failed,
-        errorMessage: _message(e),
-      );
+      if (!_cancelled) {
+        state = state.copyWith(
+          phase: NearbySendPhase.failed,
+          errorMessage: _message(e),
+        );
+      }
     }
   }
 
   Future<void> startScan() async {
     if (_sources.isEmpty) return;
+    _cancelled = false;
     state = NearbySendState(
       phase: NearbySendPhase.scanning,
       files: state.files,
@@ -174,6 +182,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       try {
         await _mdns!.scan();
       } catch (_) {}
+      if (_cancelled) return;
       if (state.phase == NearbySendPhase.scanning) {
         state = state.copyWith(phase: NearbySendPhase.picked);
       }
@@ -213,6 +222,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     );
 
     final allowed = await _showAd();
+    if (_cancelled) return;
     if (!allowed) {
       state = NearbySendState(
         phase: NearbySendPhase.picked,
@@ -230,13 +240,14 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
         transferId: _randomBytes(16),
         sources: _sources,
         onProgress: (fileIndex, processed, total) {
-          if (total == 0) return;
+          if (total == 0 || _cancelled) return;
           state = state.copyWith(
             phase: NearbySendPhase.preparing,
             progress: processed / total,
           );
         },
       );
+      if (_cancelled) return;
 
       final channel = await LanSenderConnector.connect(
         host: peer.address,
@@ -246,6 +257,10 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
         mode: LanPairingMode.code,
         confirmCode: _confirmCode,
       );
+      if (_cancelled) {
+        await channel.close();
+        return;
+      }
       _channel = channel;
       final foreground = ref.read(lanForegroundServiceProvider);
       _foreground = foreground;
@@ -260,6 +275,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       final result = await sender.run(
         isCancelled: () => _cancelled,
         onProgress: (progress) {
+          if (_cancelled) return;
           final fraction = progress.totalBytes == 0
               ? 0.0
               : progress.bytesSent / progress.totalBytes;
@@ -406,6 +422,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   }
 
   void _upsertPeer(NearbyPeer peer) {
+    if (_cancelled) return;
     final peers = [peer, ...state.peers.where((item) => item.id != peer.id)]
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     state = state.copyWith(peers: peers);
