@@ -257,4 +257,62 @@ void main() {
       await counting.close();
     },
   );
+
+  test('pairs with the matching code and transfers the files', () async {
+    final senderIdentity = await identity(1);
+    final receiverIdentity = await identity(2);
+    String? receiverCode;
+    String? senderCode;
+    final server = await LanReceiverServer.start(
+      identity: receiverIdentity,
+      deviceName: 'Receiver',
+      onVerificationCode: (code, _) => receiverCode = code,
+    );
+    final accept = server.accept();
+    final connect = LanSenderConnector.connect(
+      host: InternetAddress.loopbackIPv4.address,
+      port: server.port,
+      identity: senderIdentity,
+      deviceName: 'Sender',
+      mode: LanPairingMode.code,
+      confirmCode: (code, _) async {
+        senderCode = code;
+        return true;
+      },
+    );
+    final receiverChannel = await accept;
+    final senderChannel = await connect;
+    expect(senderCode, receiverCode);
+
+    final data = bytes(4096, 7);
+    final sourceFile = File('${temp.path}/paired.bin');
+    await sourceFile.writeAsBytes(data);
+    final source = await LanDartFileSource.open(sourceFile);
+    final prepared = await LanTransferPreparer.prepare(
+      transferId: bytes(16, 8),
+      sources: [source],
+      chunkSize: LanLimits.minChunkSize,
+    );
+    final receiver = LanReceiverEngine(
+      channel: receiverChannel,
+      store: receiverStore,
+      publisher: LanFilePublisher(fallbackDirectory: () async => output),
+      peerId: senderIdentity.id,
+    );
+    final sender = LanSenderEngine(channel: senderChannel, prepared: prepared);
+
+    final receiveFuture = receiver.run(onOffer: (_) async => true);
+    final sendResult = await sender.run();
+    final receiveResult = await receiveFuture;
+
+    expect(sendResult.totalBytes, data.length);
+    expect(receiveResult.published, hasLength(1));
+    final saved = await output.list().cast<File>().single;
+    expect(await saved.readAsBytes(), data);
+
+    await senderChannel.close();
+    await receiverChannel.close();
+    await server.close();
+    await source.close();
+  });
 }

@@ -36,19 +36,38 @@ Future<void> pumpScreen(WidgetTester tester, NearbyReceiveState state) async {
 }
 
 void main() {
-  testWidgets('shows the waiting code', (tester) async {
+  testWidgets('shows the waiting state', (tester) async {
     await pumpScreen(
       tester,
       const NearbyReceiveState(
         phase: NearbyReceivePhase.waiting,
-        code: '123456',
         deviceName: 'Pixel 8',
       ),
     );
 
-    expect(find.text('123456'), findsOneWidget);
     expect(find.text('Waiting for a nearby sender'), findsOneWidget);
     expect(find.text('Pixel 8 is visible on this network.'), findsOneWidget);
+    expect(
+      find.text(
+        'A matching code will appear here when a sender selects this device.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('shows the pairing request and matching code', (tester) async {
+    await pumpScreen(
+      tester,
+      const NearbyReceiveState(
+        phase: NearbyReceivePhase.pairing,
+        pairingCode: '123456',
+        peerName: 'Pixel 8',
+      ),
+    );
+
+    expect(find.text('Pixel 8 wants to pair'), findsOneWidget);
+    expect(find.text('123456'), findsOneWidget);
+    expect(find.text('Waiting for the sender to confirm'), findsOneWidget);
   });
 
   testWidgets('shows the completion receipt', (tester) async {

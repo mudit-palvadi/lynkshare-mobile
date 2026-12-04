@@ -25,6 +25,7 @@ class LanHandshakeInitiator {
     LanEphemeralKeyPair? ephemeralKeyPair,
     Uint8List? sid,
     Uint8List? nonce,
+    Future<bool> Function(String code, LanPeerInfo receiver)? confirmCode,
   }) async {
     final ephemeral = ephemeralKeyPair ?? await LanEphemeralKeyPair.generate();
     final sessionId = sid ?? _randomBytes(16);
@@ -48,11 +49,33 @@ class LanHandshakeInitiator {
           'Expected HELLO_ACK, got ${ack.type.wire}.',
         );
       }
+      final derivedCode = LanHandshake.verificationCode(hello: hello, ack: ack);
+      if (mode == LanPairingMode.code) {
+        if (code == null && confirmCode == null) {
+          throw LanProtocolException(
+            LanErrorCode.auth,
+            'Code confirmation is required for a code pairing.',
+          );
+        }
+        if (code == null && confirmCode != null) {
+          final confirmed = await confirmCode(derivedCode, ack.from);
+          if (!confirmed) {
+            throw LanProtocolException(
+              LanErrorCode.auth,
+              'The pairing code was not confirmed.',
+            );
+          }
+        }
+      }
       final keys = await LanHandshake.deriveInitiator(
         hello: hello,
         ack: ack,
         ephemeralKeyPair: ephemeral,
-        pairingSecret: _pairingSecret(mode, code, qrSecret),
+        pairingSecret: _pairingSecret(
+          mode,
+          code ?? (mode == LanPairingMode.code ? derivedCode : null),
+          qrSecret,
+        ),
         pinnedReceiverIdentityKey: pinnedReceiverIdentityKey,
       );
       channel.sendFrame(
@@ -103,7 +126,7 @@ class LanHandshakeResponder {
     LanEphemeralKeyPair? ephemeralKeyPair,
     Uint8List? nonce,
     Uint8List? pairingSalt,
-    void Function(String code)? onCode,
+    void Function(String code, LanPeerInfo sender)? onVerificationCode,
   }) async {
     final iterator = StreamIterator<Uint8List>(channel.frames);
     try {
@@ -115,11 +138,6 @@ class LanHandshakeResponder {
         );
       }
       final mode = hello.mode;
-      final effectiveCode = mode == LanPairingMode.code
-          ? (code ?? _randomCode())
-          : null;
-      if (effectiveCode != null) onCode?.call(effectiveCode);
-
       final ephemeral =
           ephemeralKeyPair ?? await LanEphemeralKeyPair.generate();
       final receiverNonce = nonce ?? _randomBytes(32);
@@ -137,7 +155,17 @@ class LanHandshakeResponder {
       );
       channel.sendFrame(LanMessageCodec.encode(ack));
 
-      final auth = await _next(iterator);
+      final derivedCode = LanHandshake.verificationCode(hello: hello, ack: ack);
+      final effectiveCode = mode == LanPairingMode.code
+          ? (code ?? derivedCode)
+          : null;
+      if (mode == LanPairingMode.code) {
+        onVerificationCode?.call(derivedCode, hello.from);
+      }
+
+      // The users compare the matching code out of band before the sender
+      // sends AUTH, so this wait must be longer than a normal message wait.
+      final auth = await _next(iterator, timeout: LanLimits.pairingWindow);
       if (auth is! LanAuth) {
         throw LanProtocolException(
           LanErrorCode.protocol,
@@ -212,9 +240,12 @@ List<int> _pairingSecret(
   }
 }
 
-Future<LanMessage> _next(StreamIterator<Uint8List> iterator) async {
+Future<LanMessage> _next(
+  StreamIterator<Uint8List> iterator, {
+  Duration timeout = LanLimits.handshakeTimeout,
+}) async {
   final hasNext = await iterator.moveNext().timeout(
-    LanLimits.handshakeTimeout,
+    timeout,
     onTimeout: () => throw LanProtocolException(
       LanErrorCode.timeout,
       'The LAN handshake timed out.',
@@ -239,6 +270,3 @@ Uint8List _randomBytes(int length) {
     List<int>.generate(length, (_) => random.nextInt(256)),
   );
 }
-
-String _randomCode() =>
-    Random.secure().nextInt(1000000).toString().padLeft(6, '0');

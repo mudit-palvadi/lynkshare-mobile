@@ -305,6 +305,22 @@ class LanHandshake {
     );
   }
 
+  /// A short code both devices can display before AUTH.
+  ///
+  /// It is a checksum of the handshake transcript, not a password. A
+  /// man-in-the-middle creates two different transcripts and therefore two
+  /// different codes, which the users compare out of band.
+  static String verificationCode({
+    required LanHello hello,
+    required LanHelloAck ack,
+  }) {
+    final hash = LanHasher.sha256(
+      _transcriptBytes(hello: hello, ack: ack),
+    );
+    final value = ((hash[0] << 16) | (hash[1] << 8) | hash[2]) % 1000000;
+    return value.toString().padLeft(6, '0');
+  }
+
   static Future<LanHandshakeKeys> deriveInitiator({
     required LanHello hello,
     required LanHelloAck ack,

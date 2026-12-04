@@ -78,6 +78,64 @@ void main() {
       await server.close();
     });
 
+    test('both sides derive the same matching code', () async {
+      final sender = await identity(1);
+      final receiver = await identity(2);
+      String? receiverCode;
+      String? senderCode;
+      final server = await LanReceiverServer.start(
+        identity: receiver,
+        deviceName: 'Receiver',
+        onVerificationCode: (code, _) => receiverCode = code,
+      );
+      final accept = server.accept();
+      final connect = LanSenderConnector.connect(
+        host: InternetAddress.loopbackIPv4.address,
+        port: server.port,
+        identity: sender,
+        deviceName: 'Sender',
+        mode: LanPairingMode.code,
+        confirmCode: (code, _) async {
+          senderCode = code;
+          return true;
+        },
+      );
+
+      final responder = await accept;
+      final initiator = await connect;
+
+      expect(senderCode, isNotNull);
+      expect(receiverCode, senderCode);
+
+      await initiator.close();
+      await responder.close();
+      await server.close();
+    });
+
+    test('declining the matching code aborts the handshake', () async {
+      final sender = await identity(1);
+      final receiver = await identity(2);
+      final server = await LanReceiverServer.start(
+        identity: receiver,
+        deviceName: 'Receiver',
+      );
+      final accept = server.accept();
+      final connect = LanSenderConnector.connect(
+        host: InternetAddress.loopbackIPv4.address,
+        port: server.port,
+        identity: sender,
+        deviceName: 'Sender',
+        mode: LanPairingMode.code,
+        confirmCode: (_, _) async => false,
+      );
+
+      await Future.wait([
+        expectLater(accept, throwsA(isA<LanProtocolException>())),
+        expectLater(connect, throwsA(isA<LanProtocolException>())),
+      ]);
+      await server.close();
+    });
+
     test('trusted pairing verifies pinned identities', () async {
       final sender = await identity(1);
       final receiver = await identity(2);

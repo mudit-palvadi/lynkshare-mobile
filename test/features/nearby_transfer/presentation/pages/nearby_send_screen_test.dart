@@ -1,0 +1,166 @@
+import 'dart:typed_data';
+
+import 'package:client/core/theme/app_theme.dart';
+import 'package:client/features/nearby_transfer/data/storage/lan_file_source.dart';
+import 'package:client/features/nearby_transfer/data/transport/lan_transfer_engine.dart';
+import 'package:client/features/nearby_transfer/presentation/pages/nearby_send_screen.dart';
+import 'package:client/features/nearby_transfer/presentation/providers/nearby_send_notifier.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class FakeNearbySendNotifier extends NearbySendNotifier {
+  FakeNearbySendNotifier(this.initial);
+
+  final NearbySendState initial;
+  NearbyPeer? selected;
+  bool accepted = false;
+  bool rejected = false;
+
+  @override
+  NearbySendState build() => initial;
+
+  @override
+  Future<void> pickFiles() async {}
+
+  @override
+  Future<void> startScan() async {}
+
+  @override
+  Future<void> selectPeer(NearbyPeer peer) async {
+    selected = peer;
+  }
+
+  @override
+  void acceptCode() {
+    accepted = true;
+  }
+
+  @override
+  void rejectCode() {
+    rejected = true;
+  }
+}
+
+Future<FakeNearbySendNotifier> pumpScreen(
+  WidgetTester tester,
+  NearbySendState state,
+) async {
+  final notifier = FakeNearbySendNotifier(state);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [nearbySendProvider.overrideWith(() => notifier)],
+      child: MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: const NearbySendScreen(),
+      ),
+    ),
+  );
+  await tester.pump();
+  return notifier;
+}
+
+void main() {
+  testWidgets('asks for files before scanning', (tester) async {
+    await pumpScreen(tester, const NearbySendState());
+
+    expect(find.text('Send without the internet'), findsOneWidget);
+    expect(find.text('Choose files'), findsOneWidget);
+  });
+
+  testWidgets('lists nearby devices and selects one', (tester) async {
+    final notifier = await pumpScreen(
+      tester,
+      const NearbySendState(
+        phase: NearbySendPhase.picked,
+        files: [
+          LanSafFile(
+            uri: 'content://note',
+            name: 'note.txt',
+            size: 120,
+            mime: 'text/plain',
+          ),
+        ],
+        peers: [
+          NearbyPeer(
+            id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            name: 'Pixel 8',
+            address: '192.168.1.8',
+            port: 45454,
+          ),
+        ],
+      ),
+    );
+
+    expect(find.text('note.txt'), findsOneWidget);
+    expect(find.text('Pixel 8'), findsOneWidget);
+
+    await tester.tap(find.text('Pixel 8'));
+    await tester.pump();
+
+    expect(notifier.selected?.name, 'Pixel 8');
+  });
+
+  testWidgets('shows the matching code and confirms it', (tester) async {
+    final notifier = await pumpScreen(
+      tester,
+      const NearbySendState(
+        phase: NearbySendPhase.pairing,
+        pairingCode: '123456',
+        selectedPeer: NearbyPeer(
+          id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          name: 'Pixel 8',
+          address: '192.168.1.8',
+          port: 45454,
+        ),
+      ),
+    );
+
+    expect(find.textContaining('Does Pixel 8 show this code?'), findsOneWidget);
+    expect(find.text('123456'), findsOneWidget);
+
+    await tester.tap(find.text('Codes match'));
+    await tester.pump();
+
+    expect(notifier.accepted, isTrue);
+  });
+
+  testWidgets('shows the completion receipt', (tester) async {
+    await pumpScreen(
+      tester,
+      NearbySendState(
+        phase: NearbySendPhase.completed,
+        files: const [
+          LanSafFile(
+            uri: 'content://note',
+            name: 'note.txt',
+            size: 120,
+            mime: 'text/plain',
+          ),
+        ],
+        result: LanSendResult(
+          fileCount: 1,
+          totalBytes: 120,
+          root: Uint8List(32),
+        ),
+      ),
+    );
+
+    expect(find.text('Files sent'), findsOneWidget);
+    expect(find.textContaining('delivered and verified'), findsOneWidget);
+    expect(find.text('note.txt'), findsOneWidget);
+  });
+
+  testWidgets('offers a way out after a failure', (tester) async {
+    await pumpScreen(
+      tester,
+      const NearbySendState(
+        phase: NearbySendPhase.failed,
+        errorMessage: 'Connection lost.',
+      ),
+    );
+
+    expect(find.text('Connection lost.'), findsOneWidget);
+    expect(find.text('Choose files again'), findsOneWidget);
+  });
+}

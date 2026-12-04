@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:equatable/equatable.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -47,7 +46,7 @@ final lanForegroundServiceProvider = Provider<LanTransferForegroundService>(
 );
 
 final nearbyReceiveProvider =
-    NotifierProvider<NearbyReceiveNotifier, NearbyReceiveState>(
+    NotifierProvider.autoDispose<NearbyReceiveNotifier, NearbyReceiveState>(
       NearbyReceiveNotifier.new,
     );
 
@@ -55,6 +54,7 @@ enum NearbyReceivePhase {
   idle,
   starting,
   waiting,
+  pairing,
   offer,
   transferring,
   completed,
@@ -64,8 +64,9 @@ enum NearbyReceivePhase {
 class NearbyReceiveState extends Equatable {
   const NearbyReceiveState({
     this.phase = NearbyReceivePhase.idle,
-    this.code,
     this.deviceName,
+    this.peerName,
+    this.pairingCode,
     this.offer,
     this.progress = 0,
     this.published = const [],
@@ -73,8 +74,9 @@ class NearbyReceiveState extends Equatable {
   });
 
   final NearbyReceivePhase phase;
-  final String? code;
   final String? deviceName;
+  final String? peerName;
+  final String? pairingCode;
   final LanOffer? offer;
   final double progress;
   final List<LanPublishedFile> published;
@@ -82,16 +84,18 @@ class NearbyReceiveState extends Equatable {
 
   NearbyReceiveState copyWith({
     NearbyReceivePhase? phase,
-    String? code,
     String? deviceName,
+    String? peerName,
+    String? pairingCode,
     LanOffer? offer,
     double? progress,
     List<LanPublishedFile>? published,
     String? errorMessage,
   }) => NearbyReceiveState(
     phase: phase ?? this.phase,
-    code: code ?? this.code,
     deviceName: deviceName ?? this.deviceName,
+    peerName: peerName ?? this.peerName,
+    pairingCode: pairingCode ?? this.pairingCode,
     offer: offer ?? this.offer,
     progress: progress ?? this.progress,
     published: published ?? this.published,
@@ -101,8 +105,9 @@ class NearbyReceiveState extends Equatable {
   @override
   List<Object?> get props => [
     phase,
-    code,
     deviceName,
+    peerName,
+    pairingCode,
     offer,
     progress,
     published,
@@ -122,7 +127,10 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
 
   @override
   NearbyReceiveState build() {
-    ref.onDispose(() => unawaited(_shutdown()));
+    ref.onDispose(() {
+      _cancelled = true;
+      unawaited(_shutdown());
+    });
     return const NearbyReceiveState();
   }
 
@@ -134,15 +142,25 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     try {
       final identity = await ref.read(lanIdentityStoreProvider).loadOrCreate();
       final root = await ref.read(lanCheckpointRootProvider.future);
+      if (_cancelled) return;
       await root.create(recursive: true);
       final store = LanCheckpointStore(root: root);
       final deviceName = 'LynkShare ${identity.id.substring(0, 4)}';
-      final code = _randomCode();
       final server = await LanReceiverServer.start(
         identity: identity,
         deviceName: deviceName,
-        code: code,
+        onVerificationCode: (code, sender) {
+          state = state.copyWith(
+            phase: NearbyReceivePhase.pairing,
+            pairingCode: code,
+            peerName: sender.name,
+          );
+        },
       );
+      if (_cancelled) {
+        await server.close();
+        return;
+      }
       _server = server;
       final platform = ref.read(lanPlatformProvider);
       final discovery = LanDiscoveryService(
@@ -158,6 +176,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       } catch (_) {
         // The mDNS and QR/manual paths remain usable.
       }
+      if (_cancelled) return;
       final mdns = LanMdnsService(
         transport: UdpLanMdnsTransport(),
         deviceId: identity.id,
@@ -171,17 +190,19 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       } catch (_) {
         // UDP discovery remains usable.
       }
+      if (_cancelled) return;
       state = NearbyReceiveState(
         phase: NearbyReceivePhase.waiting,
-        code: code,
         deviceName: deviceName,
       );
       unawaited(_acceptLoop(store));
     } catch (e) {
-      state = NearbyReceiveState(
-        phase: NearbyReceivePhase.failed,
-        errorMessage: _message(e),
-      );
+      if (!_cancelled) {
+        state = NearbyReceiveState(
+          phase: NearbyReceivePhase.failed,
+          errorMessage: _message(e),
+        );
+      }
       await _shutdown();
     }
   }
@@ -244,6 +265,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
           return _offerDecision!.future;
         },
         onProgress: (progress) {
+          if (_cancelled) return;
           final fraction = progress.totalBytes == 0
               ? 0.0
               : progress.bytesReceived / progress.totalBytes;
@@ -276,6 +298,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     } finally {
       await foreground.stop();
       await _stopAdvertising();
+      _started = false;
     }
   }
 
@@ -301,7 +324,4 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     if (error is LanProtocolException) return error.message;
     return 'Nearby transfer failed. Please try again.';
   }
-
-  static String _randomCode() =>
-      Random.secure().nextInt(1000000).toString().padLeft(6, '0');
 }

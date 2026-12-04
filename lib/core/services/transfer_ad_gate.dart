@@ -41,6 +41,7 @@ class TransferAdGate {
   Future<void> start({
     required bool p2p,
     bool sizeUnlockAlreadyPaid = false,
+    bool online = true,
     required void Function() onAllowed,
   }) async {
     if (await _gate.isFreeWindowOpen()) {
@@ -57,6 +58,12 @@ class TransferAdGate {
     if (await _gate.consumeFirstTransfer()) {
       onAllowed();
       unawaited(_gate.openFreeWindow());
+      return;
+    }
+    // An offline LAN transfer cannot show an ad. Let it proceed without
+    // opening the 15-minute window; the next online transfer can pay.
+    if (!online) {
+      onAllowed();
       return;
     }
 
