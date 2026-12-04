@@ -4,8 +4,10 @@ import 'dart:typed_data';
 
 import 'package:client/features/nearby_transfer/data/discovery/lan_discovery.dart';
 import 'package:client/features/nearby_transfer/data/discovery/lan_discovery_service.dart';
+import 'package:client/features/nearby_transfer/data/discovery/lan_known_peer_store.dart';
 import 'package:client/features/nearby_transfer/data/protocol/lan_messages.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'test_lan_platform.dart';
 
@@ -79,12 +81,14 @@ LanDiscoveryService createService(
   FakeDiscoveryTransport transport, {
   List<InternetAddress>? local,
   FakeLanPlatform? platform,
+  LanKnownPeerStore? knownPeers,
 }) => LanDiscoveryService(
   transport: transport,
   deviceId: idOf('a1b2c3d4'),
   deviceName: 'Pixel 8',
   dataPort: 41234,
   platform: platform ?? FakeLanPlatform(),
+  knownPeers: knownPeers,
   localAddresses: () async => local ?? [InternetAddress('192.168.1.5')],
   multicastScanDelay: Duration.zero,
   now: () => DateTime(2026, 12, 4, 12),
@@ -127,6 +131,82 @@ void main() {
 
       await service.stop();
       expect(platform.releaseCalls, 1);
+    });
+
+    test('probes known peers before broadcast and sweep', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final store = LanKnownPeerStore(
+        preferences: prefs,
+        now: () => DateTime(2026, 12, 4, 12),
+      );
+      await store.remember(
+        LanDiscoveryPeer(
+          id: idOf('deadbeef'),
+          name: 'Other phone',
+          port: 40100,
+          address: InternetAddress('192.168.1.9'),
+          caps: const LanCapabilities(),
+          lastSeen: DateTime(2026, 12, 4, 12),
+        ),
+      );
+      final transport = FakeDiscoveryTransport();
+      final service = createService(transport, knownPeers: store);
+      addTearDown(service.stop);
+
+      await service.scan();
+
+      expect(transport.sent.first.address.address, '192.168.1.9');
+      expect(transport.sent, hasLength(1 + 2 + 253));
+    });
+
+    test('remembers an announced peer', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final store = LanKnownPeerStore(preferences: prefs);
+      final transport = FakeDiscoveryTransport();
+      final service = createService(transport, knownPeers: store);
+      addTearDown(service.stop);
+      await service.scan();
+      transport.sent.clear();
+
+      transport.emit(
+        data: LanDiscoveryCodec.encode(
+          LanDiscoveryPacket(
+            type: LanDiscoveryType.announce,
+            id: idOf('deadbeef'),
+            name: 'Other phone',
+            port: 40100,
+            caps: const LanCapabilities(),
+            nonce: bytes(16),
+            timestamp: 1,
+          ),
+        ),
+        address: InternetAddress('192.168.1.9'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final known = await store.load();
+      expect(known, hasLength(1));
+      expect(known.single.address, '192.168.1.9');
+    });
+
+    test('reannounces on network change', () async {
+      final transport = FakeDiscoveryTransport();
+      final service = createService(transport);
+      addTearDown(service.stop);
+      await service.startAdvertising();
+      transport.sent.clear();
+
+      await service.reannounce();
+
+      expect(transport.sent, hasLength(2));
+      expect(
+        transport.sent
+            .map((item) => LanDiscoveryCodec.decode(item.data).type)
+            .toSet(),
+        {LanDiscoveryType.announce},
+      );
     });
 
     test('scans the /24 after the multicast query', () async {
