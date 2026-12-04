@@ -2,7 +2,6 @@ import 'dart:typed_data';
 
 import 'package:client/core/theme/app_theme.dart';
 import 'package:client/features/nearby_transfer/data/discovery/lan_manual_address.dart';
-import 'package:client/features/nearby_transfer/data/protocol/lan_protocol.dart';
 import 'package:client/features/nearby_transfer/data/storage/lan_file_source.dart';
 import 'package:client/features/nearby_transfer/data/transport/lan_transfer_engine.dart';
 import 'package:client/features/nearby_transfer/presentation/pages/nearby_send_screen.dart';
@@ -30,11 +29,7 @@ class FakeNearbySendNotifier extends NearbySendNotifier {
   Future<void> startScan() async {}
 
   @override
-  Future<void> selectPeer(
-    NearbyPeer peer, {
-    LanPairingMode mode = LanPairingMode.code,
-    Uint8List? qrSecret,
-  }) async {
+  Future<void> selectPeer(NearbyPeer peer) async {
     selected = peer;
   }
 
@@ -106,7 +101,6 @@ void main() {
 
     expect(find.text('note.txt'), findsOneWidget);
     expect(find.text('Pixel 8'), findsOneWidget);
-    expect(find.text('Scan QR'), findsOneWidget);
 
     await tester.tap(find.text('Pixel 8'));
     await tester.pump();
