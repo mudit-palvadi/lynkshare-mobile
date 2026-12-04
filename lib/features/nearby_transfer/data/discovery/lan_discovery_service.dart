@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import '../protocol/lan_messages.dart';
 import '../protocol/lan_protocol.dart';
 import 'lan_discovery.dart';
+import 'lan_platform_service.dart';
 import 'lan_subnet_sweep.dart';
 
 class LanDiscoveryDatagram {
@@ -107,9 +108,11 @@ class LanDiscoveryService {
     this.staleAfter = const Duration(seconds: 6),
     this.multicastScanDelay = const Duration(milliseconds: 1200),
     this.caps = const LanCapabilities(),
+    LanPlatform? platform,
     DateTime Function()? now,
     Future<List<InternetAddress>> Function()? localAddresses,
   }) : _now = now ?? DateTime.now,
+       _platform = platform ?? LanPlatformService(),
        _localAddresses = localAddresses ?? _systemAddresses {
     LanCodec.asDeviceId(deviceId, 'deviceId');
     LanCodec.validateDeviceName(deviceName);
@@ -143,6 +146,7 @@ class LanDiscoveryService {
   final LanCapabilities caps;
 
   final DateTime Function() _now;
+  final LanPlatform _platform;
   final Future<List<InternetAddress>> Function() _localAddresses;
   final StreamController<List<LanDiscoveryPeer>> _changes =
       StreamController<List<LanDiscoveryPeer>>.broadcast();
@@ -156,6 +160,7 @@ class LanDiscoveryService {
   Future<void>? _bindFuture;
   bool _advertising = false;
   bool _stopped = false;
+  bool _lockAcquired = false;
 
   bool get isAdvertising => _advertising;
 
@@ -213,6 +218,17 @@ class LanDiscoveryService {
     _subscription = null;
     if (!_changes.isClosed) await _changes.close();
     await transport.close();
+    await _releaseLock();
+  }
+
+  Future<void> _releaseLock() async {
+    if (!_lockAcquired) return;
+    _lockAcquired = false;
+    try {
+      await _platform.releaseMulticastLock();
+    } catch (_) {
+      // Releasing a lock must not turn a clean stop into a failure.
+    }
   }
 
   Future<void> _sendToTargets(LanDiscoveryPacket packet) async {
@@ -246,7 +262,15 @@ class LanDiscoveryService {
   }
 
   Future<void> _bind() async {
-    await transport.bind(port: discoveryPort);
+    await _platform.ensureLocalNetworkPermission();
+    await _platform.acquireMulticastLock();
+    _lockAcquired = true;
+    try {
+      await transport.bind(port: discoveryPort);
+    } catch (_) {
+      await _releaseLock();
+      rethrow;
+    }
     _subscription = transport.datagrams.listen(
       _handleDatagram,
       onError: (Object _, StackTrace _) {

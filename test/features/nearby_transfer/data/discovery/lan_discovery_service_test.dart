@@ -7,6 +7,8 @@ import 'package:client/features/nearby_transfer/data/discovery/lan_discovery_ser
 import 'package:client/features/nearby_transfer/data/protocol/lan_messages.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'test_lan_platform.dart';
+
 Uint8List bytes(int length, [int seed = 1]) =>
     Uint8List.fromList(List.generate(length, (i) => (i + seed) & 0xff));
 
@@ -76,11 +78,13 @@ class FakeDiscoveryTransport implements LanDiscoveryTransport {
 LanDiscoveryService createService(
   FakeDiscoveryTransport transport, {
   List<InternetAddress>? local,
+  FakeLanPlatform? platform,
 }) => LanDiscoveryService(
   transport: transport,
   deviceId: idOf('a1b2c3d4'),
   deviceName: 'Pixel 8',
   dataPort: 41234,
+  platform: platform ?? FakeLanPlatform(),
   localAddresses: () async => local ?? [InternetAddress('192.168.1.5')],
   multicastScanDelay: Duration.zero,
   now: () => DateTime(2026, 12, 4, 12),
@@ -108,6 +112,21 @@ void main() {
         transport.sent.map((item) => item.address.address),
         containsAll(['255.255.255.255', '192.168.1.255']),
       );
+    });
+
+    test('takes the local-network permission and multicast lock', () async {
+      final transport = FakeDiscoveryTransport();
+      final platform = FakeLanPlatform();
+      final service = createService(transport, platform: platform);
+      addTearDown(service.stop);
+
+      await service.startAdvertising();
+
+      expect(platform.permissionRequests, 1);
+      expect(platform.acquireCalls, 1);
+
+      await service.stop();
+      expect(platform.releaseCalls, 1);
     });
 
     test('scans the /24 after the multicast query', () async {
