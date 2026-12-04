@@ -61,6 +61,26 @@ void main() {
     );
   });
 
+  testWidgets('shows the pairing QR', (tester) async {
+    await pumpScreen(
+      tester,
+      const NearbyReceiveState(
+        phase: NearbyReceivePhase.waiting,
+        deviceName: 'Pixel 8',
+        qrUri: 'lynk://lan?v=1&h=192.168.1.8&p=45454&id=abc#secret',
+      ),
+    );
+
+    await tester.tap(find.text('Show pairing QR'));
+    // The waiting screen has an indeterminate spinner, so do not wait for
+    // the frame scheduler to become idle.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Scan this QR'), findsOneWidget);
+    expect(find.text('On the sender: Send nearby > Scan QR.'), findsOneWidget);
+  });
+
   testWidgets('shows the pairing request and matching code', (tester) async {
     await pumpScreen(
       tester,
