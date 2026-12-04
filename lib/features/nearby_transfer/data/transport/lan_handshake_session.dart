@@ -102,6 +102,8 @@ class LanHandshakeInitiator {
         channel: channel,
         cipher: keys.senderCipher(),
         peerId: ack.from.id,
+        peerName: ack.from.name,
+        peerKey: ack.from.ik,
       );
     } catch (_) {
       await iterator.cancel();
@@ -202,6 +204,8 @@ class LanHandshakeResponder {
         channel: channel,
         cipher: keys.receiverCipher(),
         peerId: hello.from.id,
+        peerName: hello.from.name,
+        peerKey: hello.from.ik,
       );
     } catch (_) {
       await iterator.cancel();

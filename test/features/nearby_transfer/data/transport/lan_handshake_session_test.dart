@@ -35,6 +35,12 @@ void main() {
 
       final responder = await accept;
       final initiator = await connect;
+      expect(initiator.peerId, receiver.id);
+      expect(initiator.peerName, 'Receiver');
+      expect(initiator.peerKey, receiver.publicKey);
+      expect(responder.peerId, sender.id);
+      expect(responder.peerName, 'Sender');
+      expect(responder.peerKey, sender.publicKey);
       final responderMessages = StreamIterator<LanMessage>(responder.messages);
       final initiatorMessages = StreamIterator<LanMessage>(initiator.messages);
 
