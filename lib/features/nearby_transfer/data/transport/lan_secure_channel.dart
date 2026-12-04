@@ -9,7 +9,11 @@ import 'lan_transport.dart';
 
 /// An authenticated, encrypted message stream after `AUTH_OK`.
 class LanSecureChannel {
-  LanSecureChannel({required this.channel, required this.cipher}) {
+  LanSecureChannel({
+    required this.channel,
+    required this.cipher,
+    this.peerId,
+  }) {
     _subscription = channel.frames.listen(
       _onFrame,
       onError: (Object error, StackTrace stackTrace) {
@@ -23,6 +27,9 @@ class LanSecureChannel {
 
   final LanFrameChannel channel;
   final LanFrameCipher cipher;
+
+  /// The authenticated device id from HELLO/HELLO_ACK.
+  final String? peerId;
   final StreamController<LanMessage> _messages =
       StreamController<LanMessage>.broadcast();
   StreamSubscription<Uint8List>? _subscription;

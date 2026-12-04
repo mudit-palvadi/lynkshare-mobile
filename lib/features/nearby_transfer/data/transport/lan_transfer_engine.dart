@@ -40,6 +40,20 @@ class LanSendResult {
   final Uint8List root;
 }
 
+class LanReceiveProgress {
+  const LanReceiveProgress({
+    required this.fileIndex,
+    required this.fileCount,
+    required this.bytesReceived,
+    required this.totalBytes,
+  });
+
+  final int fileIndex;
+  final int fileCount;
+  final int bytesReceived;
+  final int totalBytes;
+}
+
 class LanReceiveResult {
   const LanReceiveResult({
     required this.fileCount,
@@ -302,6 +316,7 @@ class LanReceiverEngine {
 
   Future<LanReceiveResult> run({
     required Future<bool> Function(LanOffer offer) onOffer,
+    void Function(LanReceiveProgress progress)? onProgress,
   }) async {
     final inbox = LanMessageInbox(channel.messages);
     try {
@@ -374,7 +389,9 @@ class LanReceiverEngine {
 
       final files = [...checkpoint.files];
       final published = <LanPublishedFile>[];
-      for (final fileMeta in offer.files) {
+      var receivedBytes = 0;
+      for (var fileIndex = 0; fileIndex < offer.files.length; fileIndex++) {
+        final fileMeta = offer.files[fileIndex];
         var file = files[fileMeta.id];
         final hashes = <Uint8List>[];
         if (fileMeta.chunks > 0) {
@@ -459,6 +476,15 @@ class LanReceiverEngine {
           }
           if (message is LanChunk && message.fileId == fileMeta.id) {
             await writer.writeChunk(message.chunkIndex, message.data);
+            receivedBytes += message.data.length;
+            onProgress?.call(
+              LanReceiveProgress(
+                fileIndex: fileIndex,
+                fileCount: offer.files.length,
+                bytesReceived: receivedBytes,
+                totalBytes: offer.totalBytes,
+              ),
+            );
             sinceAck++;
             if (sinceAck >= LanLimits.ackBatchChunks) {
               await writer.flush();
