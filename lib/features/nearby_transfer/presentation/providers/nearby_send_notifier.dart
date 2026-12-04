@@ -140,7 +140,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   LanTransferForegroundService? _foreground;
   Completer<bool>? _codeDecision;
   Uint8List? _completedPeerKey;
-  Set<String> _trustedIds = const {};
+  Map<String, Uint8List> _trustedKeys = const {};
   bool _cancelled = false;
   bool _codeRejected = false;
 
@@ -188,9 +188,9 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     _cancelled = false;
     try {
       final devices = await ref.read(lanTrustedDeviceStoreProvider).load();
-      _trustedIds = {for (final device in devices) device.id};
+      _trustedKeys = {for (final device in devices) device.id: device.ik};
     } catch (_) {
-      _trustedIds = const {};
+      _trustedKeys = const {};
     }
     if (_cancelled) return;
     state = NearbySendState(
@@ -284,14 +284,45 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       );
       if (_cancelled) return;
 
-      final channel = await LanSenderConnector.connect(
-        host: peer.address,
-        port: peer.port,
-        identity: identity,
-        deviceName: _deviceName(identity),
-        mode: LanPairingMode.code,
-        confirmCode: _confirmCode,
-      );
+      final trustedKey = _trustedKeys[peer.id];
+      var pairingMode = trustedKey == null
+          ? LanPairingMode.code
+          : LanPairingMode.trusted;
+      LanSecureChannel channel;
+      try {
+        channel = await LanSenderConnector.connect(
+          host: peer.address,
+          port: peer.port,
+          identity: identity,
+          deviceName: _deviceName(identity),
+          mode: pairingMode,
+          pinnedReceiverIdentityKey: trustedKey,
+          confirmCode: pairingMode == LanPairingMode.code ? _confirmCode : null,
+        );
+      } on LanProtocolException catch (error) {
+        if (pairingMode != LanPairingMode.trusted ||
+            error.code != LanErrorCode.trustRequired ||
+            _cancelled) {
+          rethrow;
+        }
+        // The receiver has not pinned this phone yet. Fall back to the
+        // matching code, which still requires the user's explicit comparison.
+        pairingMode = LanPairingMode.code;
+        state = state.copyWith(
+          phase: NearbySendPhase.preparing,
+          errorMessage:
+              'The receiver has not trusted this phone yet. '
+              'Confirm the matching code.',
+        );
+        channel = await LanSenderConnector.connect(
+          host: peer.address,
+          port: peer.port,
+          identity: identity,
+          deviceName: _deviceName(identity),
+          mode: LanPairingMode.code,
+          confirmCode: _confirmCode,
+        );
+      }
       if (_cancelled) {
         await channel.close();
         return;
@@ -417,6 +448,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       return;
     }
     if (!ref.mounted) return;
+    _trustedKeys = {..._trustedKeys, peer.id: key};
     state = state.copyWith(
       peerTrusted: true,
       selectedPeer: peer.copyWith(isTrusted: true),
@@ -524,7 +556,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       name: peer.name,
       address: peer.address,
       port: peer.port,
-      isTrusted: _trustedIds.contains(peer.id),
+      isTrusted: _trustedKeys.containsKey(peer.id),
     );
     final peers = [
       trusted,

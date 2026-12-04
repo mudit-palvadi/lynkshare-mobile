@@ -108,7 +108,7 @@ class _Waiting extends ConsumerWidget {
         ),
         const SizedBox(height: 8),
         const Text(
-          'A matching code will appear here when a sender selects this device.',
+          'New senders will show a matching code here. Trusted devices skip it.',
           textAlign: TextAlign.center,
         ),
         if (state.connectionAddress != null) ...[
@@ -333,7 +333,11 @@ class _Completed extends ConsumerWidget {
           TrustPeerCard(
             name: state.peerName!,
             trusted: state.peerTrusted,
+            autoAccept: state.peerAutoAccept,
             onTrust: () => ref.read(nearbyReceiveProvider.notifier).trustPeer(),
+            onAlwaysTrust: () => ref
+                .read(nearbyReceiveProvider.notifier)
+                .trustPeer(autoAccept: true),
           ),
         ],
         const SizedBox(height: 20),

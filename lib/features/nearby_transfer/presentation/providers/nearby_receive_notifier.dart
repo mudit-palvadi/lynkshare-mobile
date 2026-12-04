@@ -107,6 +107,7 @@ class NearbyReceiveState extends Equatable {
     this.progress = 0,
     this.published = const [],
     this.peerTrusted = false,
+    this.peerAutoAccept = false,
     this.errorMessage,
   });
 
@@ -120,6 +121,7 @@ class NearbyReceiveState extends Equatable {
   final double progress;
   final List<LanPublishedFile> published;
   final bool peerTrusted;
+  final bool peerAutoAccept;
   final String? errorMessage;
 
   NearbyReceiveState copyWith({
@@ -133,6 +135,7 @@ class NearbyReceiveState extends Equatable {
     double? progress,
     List<LanPublishedFile>? published,
     bool? peerTrusted,
+    bool? peerAutoAccept,
     String? errorMessage,
   }) => NearbyReceiveState(
     phase: phase ?? this.phase,
@@ -145,6 +148,7 @@ class NearbyReceiveState extends Equatable {
     progress: progress ?? this.progress,
     published: published ?? this.published,
     peerTrusted: peerTrusted ?? this.peerTrusted,
+    peerAutoAccept: peerAutoAccept ?? this.peerAutoAccept,
     errorMessage: errorMessage ?? this.errorMessage,
   );
 
@@ -160,6 +164,7 @@ class NearbyReceiveState extends Equatable {
     progress,
     published,
     peerTrusted,
+    peerAutoAccept,
     errorMessage,
   ];
 }
@@ -200,6 +205,16 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       final server = await LanReceiverServer.start(
         identity: identity,
         deviceName: deviceName,
+        pinnedSenderKeyFor: (sender) async {
+          try {
+            final device = await ref
+                .read(lanTrustedDeviceStoreProvider)
+                .find(sender.id);
+            return device?.ik;
+          } catch (_) {
+            return null;
+          }
+        },
         onVerificationCode: (code, sender) {
           state = state.copyWith(
             phase: NearbyReceivePhase.pairing,
@@ -272,15 +287,31 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     _offerDecision!.complete(true);
     _offerDecision = null;
     final offer = state.offer;
-    if (offer != null) {
-      state = state.copyWith(phase: NearbyReceivePhase.transferring);
-      _foreground = ref.read(lanForegroundServiceProvider);
-      unawaited(
-        _foreground!.start(
-          text:
-              'Receiving ${offer.fileCount} file${offer.fileCount == 1 ? '' : 's'}',
-        ),
-      );
+    if (offer != null) _beginReceiving(offer);
+  }
+
+  void _beginReceiving(LanOffer offer) {
+    state = state.copyWith(phase: NearbyReceivePhase.transferring);
+    final LanTransferForegroundService foreground =
+        _foreground ?? ref.read(lanForegroundServiceProvider);
+    _foreground = foreground;
+    unawaited(
+      foreground.start(
+        text:
+            'Receiving ${offer.fileCount} file${offer.fileCount == 1 ? '' : 's'}',
+      ),
+    );
+  }
+
+  Future<bool> _autoAccept(String peerId, Uint8List? peerKey) async {
+    if (peerKey == null) return false;
+    try {
+      final device = await ref.read(lanTrustedDeviceStoreProvider).find(peerId);
+      return device != null &&
+          device.autoAccept &&
+          _bytesEqual(device.ik, peerKey);
+    } catch (_) {
+      return false;
     }
   }
 
@@ -302,73 +333,110 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         _foreground ?? ref.read(lanForegroundServiceProvider);
     _foreground = foreground;
     try {
-      final channel = await _server!.accept();
-      _channel = channel;
-      _peerKey = channel.peerKey;
-      final peerId = channel.peerId;
-      if (peerId == null) {
-        throw LanProtocolException(
-          LanErrorCode.protocol,
-          'The sender identity was not established.',
-        );
-      }
-      final receiver = LanReceiverEngine(
-        channel: channel,
-        store: store,
-        publisher: ref.read(lanFilePublisherProvider),
-        peerId: peerId,
-        freeSpace: ref.read(lanFreeSpaceProvider),
-      );
-      final result = await receiver.run(
-        onOffer: (offer) {
-          _offerDecision = Completer<bool>();
-          state = state.copyWith(
-            phase: NearbyReceivePhase.offer,
-            offer: offer,
-            peerId: peerId,
-            peerName: channel.peerName,
-          );
-          return _offerDecision!.future;
-        },
-        onProgress: (progress) {
-          if (_cancelled) return;
-          final fraction = progress.totalBytes == 0
-              ? 0.0
-              : progress.bytesReceived / progress.totalBytes;
-          state = state.copyWith(
-            phase: NearbyReceivePhase.transferring,
-            progress: fraction,
-          );
-          unawaited(
-            foreground.update(
-              text: 'Receiving files',
-              progress: progress.bytesReceived,
-              max: progress.totalBytes,
-            ),
-          );
-        },
-      );
-      var trusted = false;
-      final key = _peerKey;
-      if (key != null) {
+      while (!_cancelled) {
+        final LanSecureChannel channel;
         try {
-          trusted = await ref
-              .read(lanTrustedDeviceStoreProvider)
-              .isTrusted(peerId, key);
-        } catch (_) {
-          // Trust is a convenience; never fail a completed transfer over it.
+          channel = await _server!.accept();
+        } on LanProtocolException {
+          if (_cancelled) return;
+          // A failed handshake (unknown trusted sender, wrong code, stray
+          // probe) must not kill the receiver. Keep the same port and let a
+          // sender retry or fall back to the matching code.
+          state = NearbyReceiveState(
+            phase: NearbyReceivePhase.waiting,
+            deviceName: state.deviceName,
+            connectionAddress: state.connectionAddress,
+          );
+          continue;
         }
+        _channel = channel;
+        _peerKey = channel.peerKey;
+        // A paired receiver must stop advertising; its data listener has
+        // already accepted the one allowed sender.
+        await _stopAdvertising();
+        if (_cancelled) return;
+        final peerId = channel.peerId;
+        if (peerId == null) {
+          throw LanProtocolException(
+            LanErrorCode.protocol,
+            'The sender identity was not established.',
+          );
+        }
+        final receiver = LanReceiverEngine(
+          channel: channel,
+          store: store,
+          publisher: ref.read(lanFilePublisherProvider),
+          peerId: peerId,
+          freeSpace: ref.read(lanFreeSpaceProvider),
+        );
+        final result = await receiver.run(
+          onOffer: (offer) async {
+            final auto = await _autoAccept(peerId, channel.peerKey);
+            if (_cancelled) return false;
+            if (auto) {
+              state = state.copyWith(
+                phase: NearbyReceivePhase.transferring,
+                offer: offer,
+                peerId: peerId,
+                peerName: channel.peerName,
+              );
+              _beginReceiving(offer);
+              return true;
+            }
+            _offerDecision = Completer<bool>();
+            state = state.copyWith(
+              phase: NearbyReceivePhase.offer,
+              offer: offer,
+              peerId: peerId,
+              peerName: channel.peerName,
+            );
+            return _offerDecision!.future;
+          },
+          onProgress: (progress) {
+            if (_cancelled) return;
+            final fraction = progress.totalBytes == 0
+                ? 0.0
+                : progress.bytesReceived / progress.totalBytes;
+            state = state.copyWith(
+              phase: NearbyReceivePhase.transferring,
+              progress: fraction,
+            );
+            unawaited(
+              foreground.update(
+                text: 'Receiving files',
+                progress: progress.bytesReceived,
+                max: progress.totalBytes,
+              ),
+            );
+          },
+        );
+        var trusted = false;
+        var autoAccept = false;
+        final key = _peerKey;
+        if (key != null) {
+          try {
+            final device = await ref
+                .read(lanTrustedDeviceStoreProvider)
+                .find(peerId);
+            trusted = device != null && _bytesEqual(device.ik, key);
+            autoAccept = trusted && device.autoAccept;
+          } catch (_) {
+            // Trust is a convenience; never fail a completed transfer over it.
+          }
+        }
+        if (_cancelled) return;
+        state = state.copyWith(
+          phase: NearbyReceivePhase.completed,
+          progress: 1,
+          published: result.published,
+          peerId: peerId,
+          peerName: channel.peerName,
+          peerTrusted: trusted,
+          peerAutoAccept: autoAccept,
+          errorMessage: null,
+        );
+        return;
       }
-      if (_cancelled) return;
-      state = state.copyWith(
-        phase: NearbyReceivePhase.completed,
-        progress: 1,
-        published: result.published,
-        peerId: peerId,
-        peerName: channel.peerName,
-        peerTrusted: trusted,
-        errorMessage: null,
-      );
     } catch (e) {
       if (!_cancelled) {
         state = state.copyWith(
@@ -383,7 +451,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     }
   }
 
-  Future<void> trustPeer() async {
+  Future<void> trustPeer({bool autoAccept = false}) async {
     final peerId = state.peerId;
     final key = _peerKey;
     if (peerId == null || key == null) return;
@@ -392,12 +460,15 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     try {
       await ref
           .read(lanTrustedDeviceStoreProvider)
-          .trust(id: peerId, name: name, ik: key);
+          .trust(id: peerId, name: name, ik: key, autoAccept: autoAccept);
     } catch (_) {
       return;
     }
     if (!ref.mounted) return;
-    state = state.copyWith(peerTrusted: true);
+    state = state.copyWith(
+      peerTrusted: true,
+      peerAutoAccept: autoAccept || state.peerAutoAccept,
+    );
   }
 
   Future<void> _stopAdvertising() async {
@@ -423,4 +494,13 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     if (error is LanProtocolException) return error.message;
     return 'Nearby transfer failed. Please try again.';
   }
+}
+
+bool _bytesEqual(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  var difference = 0;
+  for (var index = 0; index < a.length; index++) {
+    difference |= a[index] ^ b[index];
+  }
+  return difference == 0;
 }
