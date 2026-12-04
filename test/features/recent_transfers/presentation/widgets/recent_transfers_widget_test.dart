@@ -54,6 +54,8 @@ void main() {
       List<String> fileNames, {
       RecentTransferType type = RecentTransferType.sent,
       List<String>? filePaths,
+      String? peerName,
+      String? channel,
     }) => RecentTransferRecordModel(
       id: id,
       type: type,
@@ -62,6 +64,8 @@ void main() {
       timestamp: DateTime.now(),
       status: 'completed',
       filePaths: filePaths,
+      peerName: peerName,
+      channel: channel,
     );
 
     Future<ProviderContainer> pumpWith(
@@ -160,6 +164,39 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.text('a.bin + 2 files'), findsOneWidget);
+    });
+
+    testWidgets('a nearby record shows its channel and device', (tester) async {
+      await pumpWith(tester, [
+        record(
+          'tx-nearby',
+          ['note.txt'],
+          type: RecentTransferType.received,
+          filePaths: ['content://received/note.txt'],
+          peerName: 'Pixel 8',
+          channel: 'nearby',
+        ),
+      ]);
+
+      expect(find.textContaining('Nearby'), findsOneWidget);
+      expect(find.textContaining('Pixel 8'), findsOneWidget);
+      expect(find.text('Open'), findsOneWidget);
+    });
+
+    testWidgets('a nearby sent record without paths has no re-send', (
+      tester,
+    ) async {
+      await pumpWith(tester, [
+        record(
+          'tx-nearby',
+          ['note.txt'],
+          peerName: 'Pixel 8',
+          channel: 'nearby',
+        ),
+      ]);
+
+      expect(find.textContaining('Nearby'), findsOneWidget);
+      expect(find.text('Re-send'), findsNothing);
     });
 
     testWidgets('re-send over the total-size tier is refused like a pick', (

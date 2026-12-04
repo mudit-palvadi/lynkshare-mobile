@@ -10,6 +10,8 @@ class RecentTransferRecord extends Equatable {
   final DateTime timestamp;
   final String status;
   final List<String>? filePaths;
+  final String? peerName;
+  final String? channel;
 
   const RecentTransferRecord({
     required this.id,
@@ -19,6 +21,8 @@ class RecentTransferRecord extends Equatable {
     required this.timestamp,
     required this.status,
     this.filePaths,
+    this.peerName,
+    this.channel,
   });
 
   @override
@@ -30,5 +34,7 @@ class RecentTransferRecord extends Equatable {
     timestamp,
     status,
     filePaths,
+    peerName,
+    channel,
   ];
 }
