@@ -31,12 +31,12 @@ void main() {
     fail('$name has no closing brace');
   }
 
-  test('publish picks a unique name before it creates the document', () {
-    final publish = functionBody('publish');
+  test('the publish copy picks a unique name before creating the document', () {
+    final publish = functionBody('copyToTree');
     final checked = publish.indexOf('uniqueChildName(');
     final created = publish.indexOf('createDocument(');
 
-    expect(checked, isNot(-1), reason: 'publish must check the folder first');
+    expect(checked, isNot(-1), reason: 'the copy must check the folder first');
     expect(created, isNot(-1));
     expect(
       checked,
@@ -48,6 +48,11 @@ void main() {
       contains('uniqueName,'),
       reason: 'the checked name must be the one createDocument receives',
     );
+  });
+
+  test('both publish paths use the collision-safe copy', () {
+    expect(functionBody('publish'), contains('copyToTree('));
+    expect(functionBody('publishNamed'), contains('copyToTree('));
   });
 
   test('the existing child display names are queried from the parent', () {

@@ -57,6 +57,13 @@ class MainActivity : FlutterActivity() {
                         mimeType = call.argument<String>("mimeType"),
                         result = result,
                     )
+                    "publishNamed" -> publishNamed(
+                        treeUri = call.argument<String>("treeUri"),
+                        sourcePath = call.argument<String>("sourcePath"),
+                        fileName = call.argument<String>("fileName"),
+                        mimeType = call.argument<String>("mimeType"),
+                        result = result,
+                    )
                     "open" -> openDocument(call.argument<String>("uri"), result)
                     else -> result.notImplemented()
                 }
@@ -353,28 +360,62 @@ class MainActivity : FlutterActivity() {
             return
         }
         try {
-            val tree = Uri.parse(treeUri)
-            val parentId = DocumentsContract.getTreeDocumentId(tree)
-            val parent = DocumentsContract.buildDocumentUriUsingTree(tree, parentId)
-            // A second file with the same name would replace the first one in
-            // folders whose provider does not rename it, so the name is made
-            // unique against the children the folder already has.
-            val uniqueName = uniqueChildName(tree, parentId, fileName)
-            val document = DocumentsContract.createDocument(
-                contentResolver,
-                parent,
-                mimeType ?: "application/octet-stream",
-                uniqueName,
-            ) ?: throw IllegalStateException("The folder refused the file")
-
-            contentResolver.openOutputStream(document, "w").use { output ->
-                if (output == null) throw IllegalStateException("The folder is not writable")
-                File(sourcePath).inputStream().use { input -> input.copyTo(output) }
-            }
-            result.success(document.toString())
+            val published = copyToTree(treeUri, sourcePath, fileName, mimeType)
+            result.success(published.first.toString())
         } catch (e: Exception) {
             result.error("publish_failed", e.message, null)
         }
+    }
+
+    private fun publishNamed(
+        treeUri: String?,
+        sourcePath: String?,
+        fileName: String?,
+        mimeType: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (treeUri == null || sourcePath == null || fileName == null) {
+            result.error("bad_args", "treeUri, sourcePath and fileName are required", null)
+            return
+        }
+        try {
+            val published = copyToTree(treeUri, sourcePath, fileName, mimeType)
+            result.success(
+                mapOf(
+                    "uri" to published.first.toString(),
+                    "name" to published.second,
+                ),
+            )
+        } catch (e: Exception) {
+            result.error("publish_failed", e.message, null)
+        }
+    }
+
+    private fun copyToTree(
+        treeUri: String,
+        sourcePath: String,
+        fileName: String,
+        mimeType: String?,
+    ): Pair<Uri, String> {
+        val tree = Uri.parse(treeUri)
+        val parentId = DocumentsContract.getTreeDocumentId(tree)
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, parentId)
+        // A second file with the same name would replace the first one in
+        // folders whose provider does not rename it, so the name is made
+        // unique against the children the folder already has.
+        val uniqueName = uniqueChildName(tree, parentId, fileName)
+        val document = DocumentsContract.createDocument(
+            contentResolver,
+            parent,
+            mimeType ?: "application/octet-stream",
+            uniqueName,
+        ) ?: throw IllegalStateException("The folder refused the file")
+
+        contentResolver.openOutputStream(document, "w").use { output ->
+            if (output == null) throw IllegalStateException("The folder is not writable")
+            File(sourcePath).inputStream().use { input -> input.copyTo(output) }
+        }
+        return document to uniqueName
     }
 
     /**
