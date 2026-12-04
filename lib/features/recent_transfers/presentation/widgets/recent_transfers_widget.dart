@@ -93,6 +93,12 @@ class RecentTransfersWidget extends ConsumerWidget {
   ) {
     final isSent = item.type == RecentTransferType.sent;
     final title = recentTransferTitle(item.fileNames);
+    final details = [
+      isSent ? 'Sent' : 'Received',
+      FileSizeFormatter.format(item.totalSize),
+      if (item.channel == 'nearby') 'Nearby',
+      if (item.peerName != null && item.peerName!.isNotEmpty) item.peerName!,
+    ].join(' · ');
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -135,7 +141,7 @@ class RecentTransfersWidget extends ConsumerWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${isSent ? 'Sent' : 'Received'} · ${FileSizeFormatter.format(item.totalSize)}',
+                  details,
                   style: TextStyle(
                     fontSize: 12,
                     color: AppTheme.of(context).textSecondary,
@@ -144,7 +150,7 @@ class RecentTransfersWidget extends ConsumerWidget {
               ],
             ),
           ),
-          if (isSent)
+          if (isSent && item.filePaths != null && item.filePaths!.isNotEmpty)
             ElevatedButton.icon(
               onPressed: () => _resendFiles(context, ref, item),
               icon: const Icon(Icons.refresh, size: 14),

@@ -22,6 +22,9 @@ import '../../data/transport/lan_foreground_service.dart';
 import '../../data/transport/lan_secure_channel.dart';
 import '../../data/transport/lan_server.dart';
 import '../../data/transport/lan_transfer_engine.dart';
+import '../../../recent_transfers/data/models/recent_transfer_record_model.dart';
+import '../../../recent_transfers/domain/entities/recent_transfer_record.dart';
+import '../../../recent_transfers/presentation/providers/recent_transfers_notifier.dart';
 
 final lanIdentityStoreProvider = Provider<LanIdentityStore>(
   (ref) => LanIdentityStore(),
@@ -435,6 +438,10 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
           peerAutoAccept: autoAccept,
           errorMessage: null,
         );
+        final offer = state.offer;
+        if (offer != null) {
+          unawaited(_recordReceived(offer, result, channel.peerName));
+        }
         return;
       }
     } catch (e) {
@@ -450,6 +457,32 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       await foreground.stop();
       await _stopAdvertising();
       _started = false;
+    }
+  }
+
+  Future<void> _recordReceived(
+    LanOffer offer,
+    LanReceiveResult result,
+    String? peerName,
+  ) async {
+    try {
+      await ref
+          .read(recentTransfersProvider.notifier)
+          .addRecord(
+            RecentTransferRecordModel(
+              id: LanCodec.hex(offer.transferId),
+              type: RecentTransferType.received,
+              fileNames: [for (final file in result.published) file.savedName],
+              totalSize: result.totalBytes,
+              timestamp: DateTime.now(),
+              status: 'completed',
+              filePaths: [for (final file in result.published) file.uri],
+              peerName: peerName,
+              channel: 'nearby',
+            ),
+          );
+    } catch (_) {
+      // History is best-effort; never fail a completed transfer over it.
     }
   }
 

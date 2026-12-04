@@ -50,6 +50,31 @@ void main() {
       expect(json.containsKey('aes_key'), isFalse);
     });
 
+    test('nearby metadata round-trips and stays optional', () {
+      final nearby = RecentTransferRecordModel(
+        id: 'nearby_123',
+        type: RecentTransferType.received,
+        fileNames: ['note.txt'],
+        totalSize: 120,
+        timestamp: testTimestamp,
+        status: 'completed',
+        peerName: 'Pixel 8',
+        channel: 'nearby',
+      );
+
+      final json = nearby.toJson();
+      expect(json['peer_name'], 'Pixel 8');
+      expect(json['channel'], 'nearby');
+
+      final parsed = RecentTransferRecordModel.fromJson(json);
+      expect(parsed.peerName, 'Pixel 8');
+      expect(parsed.channel, 'nearby');
+
+      final legacy = RecentTransferRecordModel.fromJson(testJson);
+      expect(legacy.peerName, isNull);
+      expect(legacy.channel, isNull);
+    });
+
     test('legacy persisted aes_key field is ignored on parse', () {
       final legacyJson = Map<String, dynamic>.from(testJson)
         ..['aes_key'] = 'plaintext_key_from_old_version';

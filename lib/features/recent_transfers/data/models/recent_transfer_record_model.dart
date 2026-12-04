@@ -9,6 +9,8 @@ class RecentTransferRecordModel extends RecentTransferRecord {
     required super.timestamp,
     required super.status,
     super.filePaths,
+    super.peerName,
+    super.channel,
   });
 
   factory RecentTransferRecordModel.fromJson(Map<String, dynamic> json) {
@@ -30,6 +32,8 @@ class RecentTransferRecordModel extends RecentTransferRecord {
       filePaths: (json['file_paths'] as List<dynamic>?)
           ?.map((e) => e.toString())
           .toList(),
+      peerName: json['peer_name'] as String?,
+      channel: json['channel'] as String?,
     );
   }
 
@@ -42,6 +46,8 @@ class RecentTransferRecordModel extends RecentTransferRecord {
       'timestamp': timestamp.toIso8601String(),
       'status': status,
       if (filePaths != null) 'file_paths': filePaths,
+      if (peerName != null) 'peer_name': peerName,
+      if (channel != null) 'channel': channel,
     };
   }
 
@@ -54,6 +60,8 @@ class RecentTransferRecordModel extends RecentTransferRecord {
       timestamp: entity.timestamp,
       status: entity.status,
       filePaths: entity.filePaths,
+      peerName: entity.peerName,
+      channel: entity.channel,
     );
   }
 }
