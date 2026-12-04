@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/file_size_formatter.dart';
@@ -111,14 +110,6 @@ class _Waiting extends ConsumerWidget {
           'A matching code will appear here when a sender selects this device.',
           textAlign: TextAlign.center,
         ),
-        if (state.qrUri != null) ...[
-          const SizedBox(height: 20),
-          OutlinedButton.icon(
-            onPressed: () => _showPairingQr(context, state.qrUri!),
-            icon: const Icon(Icons.qr_code_2_rounded),
-            label: const Text('Show pairing QR'),
-          ),
-        ],
         if (state.connectionAddress != null) ...[
           const SizedBox(height: 20),
           const Text(
@@ -145,46 +136,6 @@ class _Waiting extends ConsumerWidget {
       ],
     );
   }
-}
-
-Future<void> _showPairingQr(BuildContext context, String uri) {
-  return showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Scan this QR'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.all(12),
-            // qr_flutter uses a LayoutBuilder, which cannot report intrinsics
-            // to the dialog's measurement pass.
-            child: SizedBox.square(
-              dimension: 240,
-              child: QrImageView(
-                data: uri,
-                version: QrVersions.auto,
-                size: 240,
-                backgroundColor: Colors.white,
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'On the sender: Send nearby > Scan QR.',
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Done'),
-        ),
-      ],
-    ),
-  );
 }
 
 class _Pairing extends ConsumerWidget {

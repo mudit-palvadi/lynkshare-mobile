@@ -8,7 +8,6 @@ import '../../features/file_transfer/presentation/pages/qr_scan_screen.dart';
 import '../../features/file_transfer/presentation/pages/send_qr_screen.dart';
 import '../../features/home/presentation/pages/home_screen.dart';
 import '../../features/home/presentation/pages/home_settings_screen.dart';
-import '../../features/nearby_transfer/presentation/pages/nearby_qr_scan_screen.dart';
 import '../../features/nearby_transfer/presentation/pages/nearby_receive_screen.dart';
 import '../../features/nearby_transfer/presentation/pages/nearby_send_screen.dart';
 import '../../features/onboarding/presentation/pages/onboarding_screen.dart';
@@ -258,10 +257,6 @@ GoRouter appRouter(Ref ref) {
       GoRoute(
         path: '/nearby-send',
         builder: (context, state) => const NearbySendScreen(),
-      ),
-      GoRoute(
-        path: '/nearby-scan',
-        builder: (context, state) => const NearbyQrScanScreen(),
       ),
       GoRoute(
         path: '/download-progress/:transferId',
