@@ -52,6 +52,7 @@ class _NearbyReceiveScreenState extends ConsumerState<NearbyReceiveScreen> {
                 NearbyReceivePhase.idle ||
                 NearbyReceivePhase.starting => const _Starting(),
                 NearbyReceivePhase.waiting => _Waiting(state: state),
+                NearbyReceivePhase.pairing => _Pairing(state: state),
                 NearbyReceivePhase.offer => _Offer(state: state),
                 NearbyReceivePhase.transferring => _Transferring(state: state),
                 NearbyReceivePhase.completed => _Completed(state: state),
@@ -86,16 +87,57 @@ class _Waiting extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 60),
+        const CircularProgressIndicator(),
+        const SizedBox(height: 24),
+        Text(
+          'Waiting for a nearby sender',
+          style: Theme.of(context).textTheme.titleLarge,
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 12),
+        Text(
+          state.deviceName == null
+              ? 'Both phones must be on the same Wi-Fi or hotspot.'
+              : '${state.deviceName} is visible on this network.',
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'A matching code will appear here when a sender selects this device.',
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 28),
+        OutlinedButton(
+          onPressed: () => ref.read(nearbyReceiveProvider.notifier).cancel(),
+          child: const Text('Stop receiving'),
+        ),
+      ],
+    );
+  }
+}
+
+class _Pairing extends ConsumerWidget {
+  const _Pairing({required this.state});
+
+  final NearbyReceiveState state;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = AppTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const SizedBox(height: 24),
         Text(
-          'Enter this code on the other phone',
+          '${state.peerName ?? 'A device'} wants to pair',
           style: Theme.of(context).textTheme.titleLarge,
           textAlign: TextAlign.center,
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
         Container(
           padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
           decoration: BoxDecoration(
@@ -104,7 +146,7 @@ class _Waiting extends ConsumerWidget {
             border: Border.all(color: theme.border),
           ),
           child: Text(
-            state.code ?? '------',
+            state.pairingCode ?? '------',
             style: Theme.of(context).textTheme.displaySmall?.copyWith(
               letterSpacing: 8,
               fontWeight: FontWeight.w700,
@@ -114,6 +156,12 @@ class _Waiting extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 20),
+        const Text(
+          'Check that the sender shows the same code. The transfer can start '
+          'when both match.',
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 16),
         const Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -123,20 +171,13 @@ class _Waiting extends ConsumerWidget {
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
             SizedBox(width: 10),
-            Text('Waiting for a nearby sender'),
+            Text('Waiting for the sender to confirm'),
           ],
-        ),
-        const SizedBox(height: 12),
-        Text(
-          state.deviceName == null
-              ? 'Both phones must be on the same Wi-Fi or hotspot.'
-              : '${state.deviceName} is visible on this network.',
-          textAlign: TextAlign.center,
         ),
         const SizedBox(height: 28),
         OutlinedButton(
           onPressed: () => ref.read(nearbyReceiveProvider.notifier).cancel(),
-          child: const Text('Stop receiving'),
+          child: const Text('Cancel pairing'),
         ),
       ],
     );

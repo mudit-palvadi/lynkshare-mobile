@@ -19,7 +19,7 @@ class LanReceiverServer {
     required this.code,
     required this.qrSecret,
     required this.pinnedSenderIdentityKey,
-    required this.onCode,
+    required this.onVerificationCode,
   }) {
     _subscription = server.listen(_onSocket);
   }
@@ -31,7 +31,7 @@ class LanReceiverServer {
   final String? code;
   final Uint8List? qrSecret;
   final Uint8List? pinnedSenderIdentityKey;
-  final void Function(String code)? onCode;
+  final void Function(String code, LanPeerInfo sender)? onVerificationCode;
 
   final Completer<Socket> _firstSocket = Completer<Socket>();
   StreamSubscription<Socket>? _subscription;
@@ -48,7 +48,7 @@ class LanReceiverServer {
     String? code,
     Uint8List? qrSecret,
     Uint8List? pinnedSenderIdentityKey,
-    void Function(String code)? onCode,
+    void Function(String code, LanPeerInfo sender)? onVerificationCode,
   }) async {
     LanCodec.asDeviceId(identity.id, 'identity.id');
     LanCodec.validateDeviceName(deviceName);
@@ -61,7 +61,7 @@ class LanReceiverServer {
       code: code,
       qrSecret: qrSecret,
       pinnedSenderIdentityKey: pinnedSenderIdentityKey,
-      onCode: onCode,
+      onVerificationCode: onVerificationCode,
     );
   }
 
@@ -73,13 +73,9 @@ class LanReceiverServer {
       );
     }
     _accepting = true;
-    final socket = await _firstSocket.future.timeout(
-      const Duration(seconds: 30),
-      onTimeout: () => throw LanProtocolException(
-        LanErrorCode.timeout,
-        'No sender connected to the LAN receiver.',
-      ),
-    );
+    // The receiver stays discoverable until a sender connects or the user
+    // stops it, so there is no idle timeout here.
+    final socket = await _firstSocket.future;
     final channel = LanFrameChannel(LanTcpDuplex(socket));
     return LanHandshakeResponder.run(
       channel: channel,
@@ -89,7 +85,7 @@ class LanReceiverServer {
       code: code,
       qrSecret: qrSecret,
       pinnedSenderIdentityKey: pinnedSenderIdentityKey,
-      onCode: onCode,
+      onVerificationCode: onVerificationCode,
     );
   }
 
@@ -99,8 +95,15 @@ class LanReceiverServer {
     await _subscription?.cancel();
     _subscription = null;
     await server.close();
-    if (_firstSocket.isCompleted && !_accepting) {
+    if (_firstSocket.isCompleted) {
       _firstSocket.future.then((socket) => socket.destroy());
+    } else if (_accepting) {
+      _firstSocket.completeError(
+        LanProtocolException(
+          LanErrorCode.cancelled,
+          'The LAN receiver was stopped.',
+        ),
+      );
     }
   }
 
@@ -128,6 +131,7 @@ class LanSenderConnector {
     String? code,
     Uint8List? qrSecret,
     Uint8List? pinnedReceiverIdentityKey,
+    Future<bool> Function(String code, LanPeerInfo receiver)? confirmCode,
   }) async {
     final socket = await Socket.connect(
       host,
@@ -145,6 +149,7 @@ class LanSenderConnector {
         code: code,
         qrSecret: qrSecret,
         pinnedReceiverIdentityKey: pinnedReceiverIdentityKey,
+        confirmCode: confirmCode,
       );
     } catch (_) {
       await channel.close();
