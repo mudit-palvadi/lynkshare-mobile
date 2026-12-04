@@ -6,6 +6,7 @@ import '../protocol/lan_messages.dart';
 import '../protocol/lan_protocol.dart';
 import 'lan_discovery.dart';
 import 'lan_mdns.dart';
+import 'lan_platform_service.dart';
 
 class LanMdnsDatagram {
   const LanMdnsDatagram({
@@ -99,9 +100,11 @@ class LanMdnsService {
     this.caps = const LanCapabilities(),
     this.ttl = 120,
     this.announceInterval = const Duration(seconds: 60),
+    LanPlatform? platform,
     DateTime Function()? now,
     Future<List<InternetAddress>> Function()? localAddresses,
   }) : _now = now ?? DateTime.now,
+       _platform = platform ?? LanPlatformService(),
        _localAddresses = localAddresses ?? _systemAddresses {
     LanCodec.asDeviceId(deviceId, 'deviceId');
     LanCodec.validateDeviceName(deviceName);
@@ -121,6 +124,7 @@ class LanMdnsService {
   final Duration announceInterval;
 
   final DateTime Function() _now;
+  final LanPlatform _platform;
   final Future<List<InternetAddress>> Function() _localAddresses;
   final StreamController<List<LanMdnsPeer>> _changes =
       StreamController<List<LanMdnsPeer>>.broadcast();
@@ -131,6 +135,7 @@ class LanMdnsService {
   Future<void>? _bindFuture;
   bool _advertising = false;
   bool _stopped = false;
+  bool _lockAcquired = false;
 
   bool get isAdvertising => _advertising;
 
@@ -172,6 +177,17 @@ class LanMdnsService {
     _subscription = null;
     if (!_changes.isClosed) await _changes.close();
     await transport.close();
+    await _releaseLock();
+  }
+
+  Future<void> _releaseLock() async {
+    if (!_lockAcquired) return;
+    _lockAcquired = false;
+    try {
+      await _platform.releaseMulticastLock();
+    } catch (_) {
+      // Releasing a lock must not turn a clean stop into a failure.
+    }
   }
 
   Future<void> _sendResponse({bool goodbye = false}) async {
@@ -204,7 +220,15 @@ class LanMdnsService {
   }
 
   Future<void> _bind() async {
-    await transport.bind();
+    await _platform.ensureLocalNetworkPermission();
+    await _platform.acquireMulticastLock();
+    _lockAcquired = true;
+    try {
+      await transport.bind();
+    } catch (_) {
+      await _releaseLock();
+      rethrow;
+    }
     _subscription = transport.datagrams.listen(
       _handleDatagram,
       onError: (Object _, StackTrace _) {

@@ -80,3 +80,46 @@ jobs:
 
       - name: Test
         run: flutter test
+
+  android-debug-build:
+    name: Android debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.6'
+          channel: stable
+          cache: true
+
+      - name: Cache pub packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-
+
+      - name: Create .env
+        run: |
+          cat > .env <<'EOF'
+          API_BASE_URL=https://api.test.local/api/v1/
+          PRIVACY_POLICY_URL=https://sites.google.com/view/lynk-privacy-policy/
+          DEEP_LINK_BASE_URL=https://lynkshare.app
+          ADMOB_APP_ID=ca-app-pub-3940256099942544~3347511713
+          ADMOB_BANNER_ID=ca-app-pub-3940256099942544/6300978111
+          ADMOB_REWARDED_ID=ca-app-pub-3940256099942544/5224354917
+          ADMOB_REWARDED_INTERSTITIAL_ID=ca-app-pub-3940256099942544/5354046379
+          EOF
+
+      - name: Get packages
+        run: flutter pub get
+
+      # Compiles MainActivity.kt and the Android manifest. The Dart job above
+      # cannot catch a native channel or permission mistake.
+      - name: Build debug APK
+        run: flutter build apk --debug

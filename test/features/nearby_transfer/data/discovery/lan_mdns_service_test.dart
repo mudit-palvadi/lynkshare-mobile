@@ -7,6 +7,8 @@ import 'package:client/features/nearby_transfer/data/discovery/lan_mdns_service.
 import 'package:client/features/nearby_transfer/data/protocol/lan_messages.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'test_lan_platform.dart';
+
 String idOf(String seed) =>
     seed.padRight(32, '0').substring(0, 32).toLowerCase();
 
@@ -52,11 +54,15 @@ class FakeMdnsTransport implements LanMdnsTransport {
   }
 }
 
-LanMdnsService createService(FakeMdnsTransport transport) => LanMdnsService(
+LanMdnsService createService(
+  FakeMdnsTransport transport, {
+  FakeLanPlatform? platform,
+}) => LanMdnsService(
   transport: transport,
   deviceId: idOf('a1b2c3d4'),
   deviceName: 'Pixel 8',
   dataPort: 41234,
+  platform: platform ?? FakeLanPlatform(),
   localAddresses: () async => [InternetAddress('192.168.1.5')],
   now: () => DateTime(2026, 12, 4, 12),
 );
@@ -79,6 +85,21 @@ void main() {
         message.answers.where((record) => record.type == LanDnsType.a),
         hasLength(1),
       );
+    });
+
+    test('takes the local-network permission and multicast lock', () async {
+      final transport = FakeMdnsTransport();
+      final platform = FakeLanPlatform();
+      final service = createService(transport, platform: platform);
+      addTearDown(service.stop);
+
+      await service.startAdvertising();
+
+      expect(platform.permissionRequests, 1);
+      expect(platform.acquireCalls, 1);
+
+      await service.stop();
+      expect(platform.releaseCalls, 1);
     });
 
     test('scans with a PTR query', () async {
