@@ -63,8 +63,16 @@ class FakeNearbySendNotifier extends NearbySendNotifier {
 
 Future<FakeNearbySendNotifier> pumpScreen(
   WidgetTester tester,
-  NearbySendState state,
-) async {
+  NearbySendState state, {
+  double textScale = 1,
+  Size? surfaceSize,
+}) async {
+  if (surfaceSize != null) {
+    tester.view.physicalSize = surfaceSize;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  }
   final notifier = FakeNearbySendNotifier(state);
   await tester.pumpWidget(
     ProviderScope(
@@ -72,6 +80,12 @@ Future<FakeNearbySendNotifier> pumpScreen(
       child: MaterialApp(
         theme: AppTheme.lightTheme,
         home: const NearbySendScreen(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
       ),
     ),
   );
@@ -309,5 +323,91 @@ void main() {
 
     expect(find.text('Connection lost.'), findsOneWidget);
     expect(find.text('Choose files again'), findsOneWidget);
+  });
+
+  testWidgets('fits the matching code on a small screen with large text', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      const NearbySendState(
+        phase: NearbySendPhase.pairing,
+        pairingCode: '123456',
+        selectedPeer: NearbyPeer(
+          id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          name: 'Pixel 8 with a long device name',
+          address: '192.168.1.8',
+          port: 45454,
+        ),
+      ),
+      textScale: 2,
+      surfaceSize: const Size(320, 568),
+    );
+
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text("Codes don't match"));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('fits the manual address dialog on a small screen', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      const NearbySendState(
+        phase: NearbySendPhase.picked,
+        files: [
+          LanSafFile(
+            uri: 'content://note',
+            name: 'note.txt',
+            size: 120,
+            mime: 'text/plain',
+          ),
+        ],
+      ),
+      textScale: 2,
+      surfaceSize: const Size(320, 568),
+    );
+
+    await tester.ensureVisible(find.text('Enter address'));
+    await tester.tap(find.text('Enter address'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Connect'), findsOneWidget);
+  });
+
+  testWidgets('fits large text on a small screen', (tester) async {
+    await pumpScreen(
+      tester,
+      const NearbySendState(
+        phase: NearbySendPhase.picked,
+        files: [
+          LanSafFile(
+            uri: 'content://note',
+            name: 'a-very-long-note-file-name-that-wraps.txt',
+            size: 120,
+            mime: 'text/plain',
+          ),
+        ],
+        peers: [
+          NearbyPeer(
+            id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            name: 'Pixel 8 with a long device name',
+            address: '192.168.1.8',
+            port: 45454,
+            isTrusted: true,
+          ),
+        ],
+      ),
+      textScale: 2,
+      surfaceSize: const Size(320, 568),
+    );
+
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('Enter address'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 }
