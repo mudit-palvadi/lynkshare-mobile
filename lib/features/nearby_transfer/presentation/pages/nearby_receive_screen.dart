@@ -172,14 +172,17 @@ class _Pairing extends ConsumerWidget {
             borderRadius: BorderRadius.circular(24),
             border: Border.all(color: theme.border),
           ),
-          child: Text(
-            state.pairingCode ?? '------',
-            style: Theme.of(context).textTheme.displaySmall?.copyWith(
-              letterSpacing: 8,
-              fontWeight: FontWeight.w700,
-              color: theme.primary,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              state.pairingCode ?? '------',
+              style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                letterSpacing: 8,
+                fontWeight: FontWeight.w700,
+                color: theme.primary,
+              ),
+              textAlign: TextAlign.center,
             ),
-            textAlign: TextAlign.center,
           ),
         ),
         const SizedBox(height: 20),
@@ -189,16 +192,21 @@ class _Pairing extends ConsumerWidget {
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 16),
-        const Row(
+        Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            SizedBox(
+            const SizedBox(
               width: 18,
               height: 18,
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
-            SizedBox(width: 10),
-            Text('Waiting for the sender to confirm'),
+            const SizedBox(width: 10),
+            const Flexible(
+              child: Text(
+                'Waiting for the sender to confirm',
+                textAlign: TextAlign.center,
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 28),

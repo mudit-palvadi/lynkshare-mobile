@@ -331,14 +331,17 @@ class _Pairing extends ConsumerWidget {
             borderRadius: BorderRadius.circular(24),
             border: Border.all(color: theme.border),
           ),
-          child: Text(
-            state.pairingCode ?? '------',
-            style: Theme.of(context).textTheme.displaySmall?.copyWith(
-              letterSpacing: 8,
-              fontWeight: FontWeight.w700,
-              color: theme.primary,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              state.pairingCode ?? '------',
+              style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                letterSpacing: 8,
+                fontWeight: FontWeight.w700,
+                color: theme.primary,
+              ),
+              textAlign: TextAlign.center,
             ),
-            textAlign: TextAlign.center,
           ),
         ),
         const SizedBox(height: 16),
@@ -557,6 +560,7 @@ class _ManualAddressDialogState extends State<_ManualAddressDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Enter receiver address'),
       content: Column(
         mainAxisSize: MainAxisSize.min,

@@ -31,8 +31,16 @@ class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
 
 Future<FakeNearbyReceiveNotifier> pumpScreen(
   WidgetTester tester,
-  NearbyReceiveState state,
-) async {
+  NearbyReceiveState state, {
+  double textScale = 1,
+  Size? surfaceSize,
+}) async {
+  if (surfaceSize != null) {
+    tester.view.physicalSize = surfaceSize;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  }
   final notifier = FakeNearbyReceiveNotifier(state);
   await tester.pumpWidget(
     ProviderScope(
@@ -40,6 +48,12 @@ Future<FakeNearbyReceiveNotifier> pumpScreen(
       child: MaterialApp(
         theme: AppTheme.lightTheme,
         home: const NearbyReceiveScreen(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
       ),
     ),
   );
@@ -196,5 +210,51 @@ void main() {
 
     expect(find.text('Connection lost.'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
+  });
+
+  testWidgets('fits the pairing code on a small screen with large text', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      const NearbyReceiveState(
+        phase: NearbyReceivePhase.pairing,
+        pairingCode: '123456',
+        peerName: 'Pixel 8 with a long device name',
+      ),
+      textScale: 2,
+      surfaceSize: const Size(320, 568),
+    );
+
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('Cancel pairing'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('fits the trust card on a small screen with large text', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      const NearbyReceiveState(
+        phase: NearbyReceivePhase.completed,
+        peerId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        peerName: 'Pixel 8 with a long device name',
+        published: [
+          LanPublishedFile(
+            uri: 'file:///received/note.txt',
+            savedName: 'note.txt',
+          ),
+        ],
+      ),
+      textScale: 2,
+      surfaceSize: const Size(320, 568),
+    );
+
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('Trust this device'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 }
