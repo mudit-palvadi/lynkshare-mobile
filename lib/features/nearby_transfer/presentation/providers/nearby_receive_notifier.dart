@@ -22,6 +22,7 @@ import '../../data/transport/lan_foreground_service.dart';
 import '../../data/transport/lan_secure_channel.dart';
 import '../../data/transport/lan_server.dart';
 import '../../data/transport/lan_transfer_engine.dart';
+import '../../data/transport/lan_transfer_rate.dart';
 import '../../../recent_transfers/data/models/recent_transfer_record_model.dart';
 import '../../../recent_transfers/domain/entities/recent_transfer_record.dart';
 import '../../../recent_transfers/presentation/providers/recent_transfers_notifier.dart';
@@ -108,6 +109,12 @@ class NearbyReceiveState extends Equatable {
     this.pairingCode,
     this.offer,
     this.progress = 0,
+    this.fileIndex = 0,
+    this.fileCount = 0,
+    this.bytesTransferred = 0,
+    this.totalBytes = 0,
+    this.bytesPerSecond = 0,
+    this.etaSeconds = 0,
     this.published = const [],
     this.peerTrusted = false,
     this.peerAutoAccept = false,
@@ -122,6 +129,12 @@ class NearbyReceiveState extends Equatable {
   final String? pairingCode;
   final LanOffer? offer;
   final double progress;
+  final int fileIndex;
+  final int fileCount;
+  final int bytesTransferred;
+  final int totalBytes;
+  final int bytesPerSecond;
+  final int etaSeconds;
   final List<LanPublishedFile> published;
   final bool peerTrusted;
   final bool peerAutoAccept;
@@ -136,6 +149,12 @@ class NearbyReceiveState extends Equatable {
     String? pairingCode,
     LanOffer? offer,
     double? progress,
+    int? fileIndex,
+    int? fileCount,
+    int? bytesTransferred,
+    int? totalBytes,
+    int? bytesPerSecond,
+    int? etaSeconds,
     List<LanPublishedFile>? published,
     bool? peerTrusted,
     bool? peerAutoAccept,
@@ -149,6 +168,12 @@ class NearbyReceiveState extends Equatable {
     pairingCode: pairingCode ?? this.pairingCode,
     offer: offer ?? this.offer,
     progress: progress ?? this.progress,
+    fileIndex: fileIndex ?? this.fileIndex,
+    fileCount: fileCount ?? this.fileCount,
+    bytesTransferred: bytesTransferred ?? this.bytesTransferred,
+    totalBytes: totalBytes ?? this.totalBytes,
+    bytesPerSecond: bytesPerSecond ?? this.bytesPerSecond,
+    etaSeconds: etaSeconds ?? this.etaSeconds,
     published: published ?? this.published,
     peerTrusted: peerTrusted ?? this.peerTrusted,
     peerAutoAccept: peerAutoAccept ?? this.peerAutoAccept,
@@ -165,6 +190,12 @@ class NearbyReceiveState extends Equatable {
     pairingCode,
     offer,
     progress,
+    fileIndex,
+    fileCount,
+    bytesTransferred,
+    totalBytes,
+    bytesPerSecond,
+    etaSeconds,
     published,
     peerTrusted,
     peerAutoAccept,
@@ -180,6 +211,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   LanTransferForegroundService? _foreground;
   Completer<bool>? _offerDecision;
   Uint8List? _peerKey;
+  final LanTransferRate _rate = LanTransferRate();
   bool _cancelled = false;
   bool _started = false;
 
@@ -296,6 +328,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
 
   void _beginReceiving(LanOffer offer) {
     state = state.copyWith(phase: NearbyReceivePhase.transferring);
+    _rate.reset();
     final LanTransferForegroundService foreground =
         _foreground ?? ref.read(lanForegroundServiceProvider);
     _foreground = foreground;
@@ -402,9 +435,25 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
             final fraction = progress.totalBytes == 0
                 ? 0.0
                 : progress.bytesReceived / progress.totalBytes;
+            final speed = _rate.update(
+              bytes: progress.bytesReceived,
+              now: DateTime.now(),
+            );
+            final remaining = progress.totalBytes > progress.bytesReceived
+                ? progress.totalBytes - progress.bytesReceived
+                : 0;
             state = state.copyWith(
               phase: NearbyReceivePhase.transferring,
               progress: fraction,
+              fileIndex: progress.fileIndex,
+              fileCount: progress.fileCount,
+              bytesTransferred: progress.bytesReceived,
+              totalBytes: progress.totalBytes,
+              bytesPerSecond: speed,
+              etaSeconds: LanTransferRate.etaSeconds(
+                remainingBytes: remaining,
+                bytesPerSecond: speed,
+              ),
             );
             unawaited(
               foreground.update(

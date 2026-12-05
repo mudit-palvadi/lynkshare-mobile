@@ -212,6 +212,26 @@ void main() {
     expect(find.text('Try again'), findsOneWidget);
   });
 
+  testWidgets('shows detailed receiving progress', (tester) async {
+    await pumpScreen(
+      tester,
+      const NearbyReceiveState(
+        phase: NearbyReceivePhase.transferring,
+        progress: 0.4,
+        fileIndex: 1,
+        fileCount: 3,
+        bytesTransferred: 1024 * 1024,
+        totalBytes: 3 * 1024 * 1024,
+        bytesPerSecond: 512 * 1024,
+        etaSeconds: 4,
+      ),
+    );
+
+    expect(find.text('File 2 of 3'), findsOneWidget);
+    expect(find.text('1.00 MB of 3.00 MB'), findsOneWidget);
+    expect(find.text('512.00 KB/s · ETA 4s'), findsOneWidget);
+  });
+
   testWidgets('fits the pairing code on a small screen with large text', (
     tester,
   ) async {
