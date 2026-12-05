@@ -6,6 +6,7 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/file_size_formatter.dart';
 import '../../data/discovery/lan_manual_address.dart';
 import '../providers/nearby_send_notifier.dart';
+import '../widgets/transfer_progress_details.dart';
 import '../widgets/trust_peer_card.dart';
 
 class NearbySendScreen extends ConsumerWidget {
@@ -385,6 +386,15 @@ class _Transferring extends ConsumerWidget {
         ),
         const SizedBox(height: 16),
         LinearProgressIndicator(value: state.progress.clamp(0, 1)),
+        const SizedBox(height: 12),
+        TransferProgressDetails(
+          fileIndex: state.fileIndex,
+          fileCount: state.fileCount,
+          bytesTransferred: state.bytesTransferred,
+          totalBytes: state.totalBytes,
+          bytesPerSecond: state.bytesPerSecond,
+          etaSeconds: state.etaSeconds,
+        ),
         const SizedBox(height: 24),
         const Text(
           'Keep this screen open until the receiver confirms.',
