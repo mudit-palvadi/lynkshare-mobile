@@ -126,7 +126,7 @@ $command
       result.stdout,
       contains('release\nandroid\n--flutter-version=3.44.6'),
     );
-    expect(result.stdout, contains('--build-number=137'));
+    expect(result.stdout, contains('--build-number=1037'));
     expect(result.stdout, contains('--obfuscate'));
     expect(result.stdout, contains('--split-debug-info=build/symbols'));
   });
