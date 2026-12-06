@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../../../core/services/download_folder_service.dart';
 import '../../data/discovery/lan_discovery_service.dart';
+import '../../data/discovery/lan_known_peer_store.dart';
 import '../../data/discovery/lan_local_addresses.dart';
 import '../../data/discovery/lan_mdns_service.dart';
 import '../../data/discovery/lan_platform_service.dart';
@@ -73,7 +75,11 @@ final lanPlatformProvider = Provider<LanPlatform>(
 );
 
 final lanFilePublisherProvider = Provider<LanFilePublisher>(
-  (ref) => LanFilePublisher(),
+  (ref) => LanFilePublisher(folders: DownloadFolderService()),
+);
+
+final lanKnownPeerStoreProvider = Provider<LanKnownPeerStore>(
+  (ref) => LanKnownPeerStore(),
 );
 
 final lanFreeSpaceProvider = Provider<LanFreeSpaceProvider>(
@@ -304,12 +310,15 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         deviceName: deviceName,
         dataPort: server.port,
         platform: platform,
+        knownPeers: ref.read(lanKnownPeerStoreProvider),
       );
       _discovery = discovery;
+      var udpAdvertised = true;
       try {
         await discovery.startAdvertising();
-      } catch (_) {
-        // The mDNS and QR/manual paths remain usable.
+      } catch (e) {
+        udpAdvertised = false;
+        debugPrint('LAN discovery: UDP advertising failed: $e');
       }
       if (_cancelled) return;
       final mdns = LanMdnsService(
@@ -320,17 +329,24 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         platform: platform,
       );
       _mdns = mdns;
+      var mdnsAdvertised = true;
       try {
         await mdns.startAdvertising();
-      } catch (_) {
-        // UDP discovery remains usable.
+      } catch (e) {
+        mdnsAdvertised = false;
+        debugPrint('LAN discovery: mDNS advertising failed: $e');
       }
       if (_cancelled) return;
       state = NearbyReceiveState(
         phase: NearbyReceivePhase.waiting,
         deviceName: deviceName,
         connectionAddress: connectionAddress,
-        errorMessage: notice,
+        errorMessage:
+            notice ??
+            (udpAdvertised || mdnsAdvertised
+                ? null
+                : 'Automatic discovery is blocked on this Wi-Fi. Enter the '
+                      'address below on the sender.'),
       );
       unawaited(_acceptLoop(store));
     } catch (e) {

@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// The folder finished downloads are written to, chosen by the user.
@@ -80,9 +83,62 @@ class DownloadFolderService {
     return PublishedFile(uri: uri, name: name);
   }
 
+  /// Publishes into Android's public Downloads/Movies/Pictures/Music
+  /// collections when no download folder was chosen.
+  ///
+  /// Returns null when MediaStore is unavailable (older Android, non-Android
+  /// or a platform error); callers then keep the file in app storage.
+  Future<PublishedFile?> publishToMediaStore({
+    required String sourcePath,
+    required String fileName,
+    required String mimeType,
+  }) async {
+    try {
+      final result = await _channel.invokeMapMethod<String, Object?>(
+        'publishToMediaStore',
+        {'sourcePath': sourcePath, 'fileName': fileName, 'mimeType': mimeType},
+      );
+      if (result == null) return null;
+      final uri = result['uri'] as String?;
+      final name = result['name'] as String?;
+      if (uri == null || name == null) return null;
+      return PublishedFile(uri: uri, name: name);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   /// Opens a delivered document with whatever app handles its type.
+  ///
+  /// Legacy receipts can still point at the old documents directory. Copy
+  /// those files under the support directory first, where the FileProvider
+  /// can serve them, so they stay openable after the publisher move.
   Future<bool> open(String uri) async {
-    final opened = await _channel.invokeMethod<bool>('open', {'uri': uri});
+    var target = uri;
+    if (uri.startsWith('file://')) {
+      try {
+        final file = File.fromUri(Uri.parse(uri));
+        if (await file.exists()) {
+          final support = await getApplicationSupportDirectory();
+          final cache = await getTemporaryDirectory();
+          final path = file.path;
+          if (!path.startsWith(support.path) && !path.startsWith(cache.path)) {
+            final directory = Directory('${support.path}/LynkShare');
+            await directory.create(recursive: true);
+            final copy = File(
+              '${directory.path}/${file.uri.pathSegments.last}',
+            );
+            if (!await copy.exists()) await file.copy(copy.path);
+            target = copy.uri.toString();
+          }
+        }
+      } catch (_) {
+        // Keep the original URI; the native opener reports the real failure.
+      }
+    }
+    final opened = await _channel.invokeMethod<bool>('open', {'uri': target});
     return opened ?? false;
   }
 

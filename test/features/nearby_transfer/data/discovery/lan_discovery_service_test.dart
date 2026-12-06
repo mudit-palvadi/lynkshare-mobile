@@ -82,11 +82,13 @@ LanDiscoveryService createService(
   List<InternetAddress>? local,
   FakeLanPlatform? platform,
   LanKnownPeerStore? knownPeers,
+  int? bindPort,
 }) => LanDiscoveryService(
   transport: transport,
   deviceId: idOf('a1b2c3d4'),
   deviceName: 'Pixel 8',
   dataPort: 41234,
+  bindPort: bindPort,
   platform: platform ?? FakeLanPlatform(),
   knownPeers: knownPeers,
   localAddresses: () async => local ?? [InternetAddress('192.168.1.5')],
@@ -96,6 +98,20 @@ LanDiscoveryService createService(
 
 void main() {
   group('LanDiscoveryService', () {
+    test('can bind an ephemeral port while targeting 53317', () async {
+      final transport = FakeDiscoveryTransport();
+      final service = createService(transport, bindPort: 0);
+      addTearDown(service.stop);
+
+      await service.startAdvertising();
+
+      expect(transport.boundPort, 0);
+      expect(transport.sent, isNotEmpty);
+      for (final datagram in transport.sent) {
+        expect(datagram.port, 53317);
+      }
+    });
+
     test('announces on broadcast and directed addresses', () async {
       final transport = FakeDiscoveryTransport();
       final service = createService(transport);

@@ -305,9 +305,7 @@ class DownloadNotifier extends _$DownloadNotifier {
               final overall = totalSize > 0
                   ? (cumulativeBytes + received) / totalSize
                   : 0.0;
-              state = state.copyWith(
-                overallProgress: overall.clamp(0.0, 1.0),
-              );
+              state = state.copyWith(overallProgress: overall.clamp(0.0, 1.0));
             },
           );
           if (stopped()) return;
@@ -339,9 +337,7 @@ class DownloadNotifier extends _$DownloadNotifier {
               final overall = totalSize > 0
                   ? (cumulativeBytes + received) / totalSize
                   : 0.0;
-              state = state.copyWith(
-                overallProgress: overall.clamp(0.0, 1.0),
-              );
+              state = state.copyWith(overallProgress: overall.clamp(0.0, 1.0));
             },
           );
           if (stopped()) {
@@ -408,11 +404,16 @@ class DownloadNotifier extends _$DownloadNotifier {
 
   Future<void> openFile(String path) async {
     if (kIsWeb) return;
-    // A file that went into the user's folder is a document URI, so it has to
-    // be opened through the same grant that wrote it.
-    if (path.startsWith('content://')) {
-      await DownloadFolderService().open(path);
-      return;
+    // A file that went into the user's folder or MediaStore is a content URI,
+    // and a legacy LAN receipt can still be a file URI. Both open through the
+    // native grant/FileProvider path so the receiving app can read them.
+    if (path.startsWith('content://') || path.startsWith('file://')) {
+      try {
+        final opened = await DownloadFolderService().open(path);
+        if (opened) return;
+      } catch (_) {
+        // Fall through to OpenFilex on platforms without the native opener.
+      }
     }
     await OpenFilex.open(path);
   }
@@ -679,7 +680,9 @@ class DownloadNotifier extends _$DownloadNotifier {
         if (draining) return;
         draining = true;
         try {
-          while (pendingFiles.isNotEmpty && isCurrent() && !outcome.isCompleted) {
+          while (pendingFiles.isNotEmpty &&
+              isCurrent() &&
+              !outcome.isCompleted) {
             await handleReceived(pendingFiles.removeAt(0));
           }
         } finally {

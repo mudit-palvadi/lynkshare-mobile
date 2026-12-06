@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -7,6 +9,7 @@ import 'core/routing/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_mode_provider.dart';
 import 'core/widgets/ad_consent_gate.dart';
+import 'features/nearby_transfer/data/storage/lan_file_publisher.dart';
 import 'features/nearby_transfer/presentation/widgets/nearby_presence_host.dart';
 import 'features/onboarding/presentation/providers/onboarding_provider.dart';
 
@@ -78,6 +81,8 @@ void main() async {
       child: const LynkApp(),
     ),
   );
+
+  unawaited(LanFilePublisher.migrateLegacyMedia(prefs));
 }
 
 class LynkApp extends ConsumerWidget {
