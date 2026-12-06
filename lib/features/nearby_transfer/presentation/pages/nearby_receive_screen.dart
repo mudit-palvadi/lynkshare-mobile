@@ -17,7 +17,19 @@ class NearbyReceiveScreen extends ConsumerStatefulWidget {
 }
 
 class _NearbyReceiveScreenState extends ConsumerState<NearbyReceiveScreen> {
-  Future<void> _stopReceiving() => _stopNearbyReceiving(ref);
+  bool _stopped = false;
+
+  Future<void> _stopReceiving() async {
+    setState(() => _stopped = true);
+    await ref.read(nearbyVisibilityProvider.notifier).setVisible(false);
+    await ref.read(nearbyReceiveProvider.notifier).cancel();
+  }
+
+  Future<void> _startReceiving() async {
+    setState(() => _stopped = false);
+    await ref.read(nearbyVisibilityProvider.notifier).setVisible(true);
+    await ref.read(nearbyReceiveProvider.notifier).start();
+  }
 
   @override
   void initState() {
@@ -53,12 +65,21 @@ class _NearbyReceiveScreenState extends ConsumerState<NearbyReceiveScreen> {
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(24),
               child: switch (state.phase) {
+                NearbyReceivePhase.idle when _stopped => _Stopped(
+                  onStart: _startReceiving,
+                ),
                 NearbyReceivePhase.idle ||
                 NearbyReceivePhase.starting => const _Starting(),
-                NearbyReceivePhase.waiting => _Waiting(state: state),
+                NearbyReceivePhase.waiting => _Waiting(
+                  state: state,
+                  onStop: _stopReceiving,
+                ),
                 NearbyReceivePhase.pairing => _Pairing(state: state),
                 NearbyReceivePhase.offer => _Offer(state: state),
-                NearbyReceivePhase.transferring => _Transferring(state: state),
+                NearbyReceivePhase.transferring => _Transferring(
+                  state: state,
+                  onStop: _stopReceiving,
+                ),
                 NearbyReceivePhase.completed => _Completed(state: state),
                 NearbyReceivePhase.failed => _Failed(state: state),
               },
@@ -70,9 +91,31 @@ class _NearbyReceiveScreenState extends ConsumerState<NearbyReceiveScreen> {
   }
 }
 
-Future<void> _stopNearbyReceiving(WidgetRef ref) async {
-  await ref.read(nearbyVisibilityProvider.notifier).setVisible(false);
-  await ref.read(nearbyReceiveProvider.notifier).cancel();
+class _Stopped extends StatelessWidget {
+  const _Stopped({required this.onStart});
+
+  final VoidCallback onStart;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      const SizedBox(height: 60),
+      const Icon(Icons.wifi_tethering_off_rounded, size: 56),
+      const SizedBox(height: 16),
+      Text(
+        'Nearby receiving is off',
+        style: Theme.of(context).textTheme.titleLarge,
+        textAlign: TextAlign.center,
+      ),
+      const SizedBox(height: 8),
+      const Text(
+        'Other phones cannot find this device.',
+        textAlign: TextAlign.center,
+      ),
+      const SizedBox(height: 24),
+      ElevatedButton(onPressed: onStart, child: const Text('Start receiving')),
+    ],
+  );
 }
 
 class _Starting extends StatelessWidget {
@@ -89,13 +132,14 @@ class _Starting extends StatelessWidget {
   );
 }
 
-class _Waiting extends ConsumerWidget {
-  const _Waiting({required this.state});
+class _Waiting extends StatelessWidget {
+  const _Waiting({required this.state, required this.onStop});
 
   final NearbyReceiveState state;
+  final VoidCallback onStop;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -146,10 +190,7 @@ class _Waiting extends ConsumerWidget {
           ),
         ],
         const SizedBox(height: 28),
-        OutlinedButton(
-          onPressed: () => _stopNearbyReceiving(ref),
-          child: const Text('Stop receiving'),
-        ),
+        OutlinedButton(onPressed: onStop, child: const Text('Stop receiving')),
       ],
     );
   }
@@ -289,13 +330,14 @@ class _Offer extends ConsumerWidget {
   }
 }
 
-class _Transferring extends ConsumerWidget {
-  const _Transferring({required this.state});
+class _Transferring extends StatelessWidget {
+  const _Transferring({required this.state, required this.onStop});
 
   final NearbyReceiveState state;
+  final VoidCallback onStop;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     return Column(
       children: [
         const SizedBox(height: 60),
@@ -323,10 +365,7 @@ class _Transferring extends ConsumerWidget {
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 24),
-        OutlinedButton(
-          onPressed: () => _stopNearbyReceiving(ref),
-          child: const Text('Cancel'),
-        ),
+        OutlinedButton(onPressed: onStop, child: const Text('Cancel')),
       ],
     );
   }

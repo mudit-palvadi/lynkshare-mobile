@@ -8,12 +8,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
+  FakeNearbyReceiveNotifier({
+    this.initial = const NearbyReceiveState(phase: NearbyReceivePhase.waiting),
+  });
+
+  final NearbyReceiveState initial;
   int starts = 0;
   int cancels = 0;
+  int resets = 0;
 
   @override
-  NearbyReceiveState build() =>
-      const NearbyReceiveState(phase: NearbyReceivePhase.waiting);
+  NearbyReceiveState build() => initial;
 
   @override
   Future<void> start({String? notice}) async {
@@ -23,6 +28,11 @@ class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
   @override
   Future<void> cancel() async {
     cancels++;
+  }
+
+  @override
+  Future<void> resetToIdle() async {
+    resets++;
   }
 }
 
@@ -60,5 +70,34 @@ void main() {
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(notifier.starts, 1);
+  });
+
+  testWidgets('offers a restart after the last transfer completed', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final prefs = await SharedPreferences.getInstance();
+    final notifier = FakeNearbyReceiveNotifier(
+      initial: const NearbyReceiveState(phase: NearbyReceivePhase.completed),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          nearbyReceiveProvider.overrideWith(() => notifier),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const Scaffold(body: NearbyVisibilityCard()),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.textContaining('Last transfer complete'), findsOneWidget);
+
+    await tester.tap(find.text('Start again'));
+    await tester.pump();
+    expect(notifier.resets, 1);
   });
 }

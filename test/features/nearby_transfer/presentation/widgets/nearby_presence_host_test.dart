@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
   int starts = 0;
   int cancels = 0;
+  int resets = 0;
 
   @override
   NearbyReceiveState build() =>
@@ -24,6 +25,15 @@ class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
   @override
   Future<void> cancel() async {
     cancels++;
+  }
+
+  @override
+  Future<void> resetToIdle() async {
+    resets++;
+  }
+
+  void complete() {
+    state = const NearbyReceiveState(phase: NearbyReceivePhase.completed);
   }
 }
 
@@ -75,4 +85,48 @@ void main() {
     await tester.pump();
     expect(notifier.starts, 2);
   });
+
+  testWidgets(
+    'restarts receiving after completion outside the receive screen',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'has_onboarded': true,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final notifier = FakeNearbyReceiveNotifier();
+      final router = GoRouter(
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (_, _) => const Scaffold(body: Text('home')),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            nearbyReceiveProvider.overrideWith(() => notifier),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.lightTheme,
+            routerConfig: router,
+            builder: (context, child) => NearbyPresenceHost(
+              router: router,
+              child: child ?? const SizedBox.shrink(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(notifier.resets, 0);
+
+      notifier.complete();
+      await tester.pump();
+
+      expect(notifier.resets, 1);
+    },
+  );
 }

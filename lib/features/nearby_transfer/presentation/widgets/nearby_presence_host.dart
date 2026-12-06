@@ -30,18 +30,46 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
   bool _foreground = true;
   bool _dialogOpen = false;
   bool _dialogScheduled = false;
+  bool _restartingCompleted = false;
+
+  bool get _onReceiveScreen =>
+      widget.router.routerDelegate.currentConfiguration.uri.path ==
+      '/nearby-receive';
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.router.routerDelegate.addListener(_onRouteChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
   }
 
   @override
   void dispose() {
+    widget.router.routerDelegate.removeListener(_onRouteChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onRouteChanged() {
+    if (!mounted || _onReceiveScreen) return;
+    if (ref.read(nearbyReceiveProvider).phase == NearbyReceivePhase.completed) {
+      _restartAfterCompleted();
+    }
+  }
+
+  /// Completion keeps the receipt on screen. Once the user leaves that screen,
+  /// resume advertising so "visible nearby" stays true.
+  void _restartAfterCompleted() {
+    if (_restartingCompleted) return;
+    if (!ref.read(nearbyVisibilityProvider)) return;
+    _restartingCompleted = true;
+    unawaited(
+      ref
+          .read(nearbyReceiveProvider.notifier)
+          .resetToIdle()
+          .whenComplete(() => _restartingCompleted = false),
+    );
   }
 
   @override
@@ -94,10 +122,7 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
         state.phase != NearbyReceivePhase.offer) {
       return;
     }
-    if (widget.router.routerDelegate.currentConfiguration.uri.path ==
-        '/nearby-receive') {
-      return;
-    }
+    if (_onReceiveScreen) return;
     if (rootNavigatorKey.currentContext == null) return;
     _dialogScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -108,10 +133,7 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
           current.phase != NearbyReceivePhase.offer) {
         return;
       }
-      if (widget.router.routerDelegate.currentConfiguration.uri.path ==
-          '/nearby-receive') {
-        return;
-      }
+      if (_onReceiveScreen) return;
       final context = rootNavigatorKey.currentContext;
       if (context == null) return;
       _dialogOpen = true;
@@ -140,6 +162,9 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
     });
     ref.listen<NearbyReceiveState>(nearbyReceiveProvider, (previous, next) {
       _maybeShowRequest(next);
+      if (next.phase == NearbyReceivePhase.completed && !_onReceiveScreen) {
+        _restartAfterCompleted();
+      }
     });
     return widget.child;
   }

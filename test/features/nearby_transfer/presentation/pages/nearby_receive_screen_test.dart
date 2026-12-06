@@ -14,12 +14,15 @@ class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
   final NearbyReceiveState initial;
   bool trustRequested = false;
   bool alwaysTrustRequested = false;
+  int starts = 0;
 
   @override
   NearbyReceiveState build() => initial;
 
   @override
-  Future<void> start({String? notice}) async {}
+  Future<void> start({String? notice}) async {
+    starts++;
+  }
 
   @override
   Future<void> trustPeer({bool autoAccept = false}) async {
@@ -92,6 +95,26 @@ void main() {
       find.text('Enter the address on the sender screen.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('stopping shows an off state and can start again', (
+    tester,
+  ) async {
+    final notifier = await pumpScreen(
+      tester,
+      const NearbyReceiveState(phase: NearbyReceivePhase.waiting),
+    );
+
+    await tester.tap(find.text('Stop receiving'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Nearby receiving is off'), findsOneWidget);
+    expect(find.text('Other phones cannot find this device.'), findsOneWidget);
+
+    await tester.tap(find.text('Start receiving'));
+    await tester.pump();
+
+    expect(notifier.starts, 2);
   });
 
   testWidgets('shows a reconnect notice while waiting', (tester) async {

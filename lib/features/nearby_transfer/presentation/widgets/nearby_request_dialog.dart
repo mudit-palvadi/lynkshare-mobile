@@ -26,6 +26,16 @@ class _NearbyRequestDialogState extends ConsumerState<NearbyRequestDialog> {
     Navigator.of(context).pop();
   }
 
+  void _acceptOffer() {
+    ref.read(nearbyReceiveProvider.notifier).acceptOffer();
+    _close();
+    // Let the dialog leave the stack before pushing the progress screen, so a
+    // late phase notification cannot pop the wrong route.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      widget.router.push('/nearby-receive');
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen<NearbyReceiveState>(nearbyReceiveProvider, (previous, next) {
@@ -41,7 +51,7 @@ class _NearbyRequestDialogState extends ConsumerState<NearbyRequestDialog> {
     if (state.phase == NearbyReceivePhase.offer) {
       return PopScope(
         canPop: false,
-        child: _OfferRequest(state: state, router: widget.router),
+        child: _OfferRequest(state: state, onAccept: _acceptOffer),
       );
     }
     return const SizedBox.shrink();
@@ -106,10 +116,10 @@ class _PairingRequest extends ConsumerWidget {
 }
 
 class _OfferRequest extends ConsumerWidget {
-  const _OfferRequest({required this.state, required this.router});
+  const _OfferRequest({required this.state, required this.onAccept});
 
   final NearbyReceiveState state;
-  final GoRouter router;
+  final VoidCallback onAccept;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -128,27 +138,26 @@ class _OfferRequest extends ConsumerWidget {
             '(${FileSizeFormatter.format(offer.totalBytes)}).',
           ),
           const SizedBox(height: 12),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 220),
-            child: ListView.builder(
-              shrinkWrap: true,
-              itemCount: offer.files.length,
-              itemBuilder: (context, index) {
-                final file = offer.files[index];
-                return ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.insert_drive_file_outlined),
-                  title: Text(
-                    file.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: Text(FileSizeFormatter.format(file.size)),
-                );
-              },
+          for (final file in offer.files.take(6))
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.insert_drive_file_outlined),
+              title: Text(
+                file.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: Text(FileSizeFormatter.format(file.size)),
             ),
-          ),
+          if (offer.files.length > 6)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'and ${offer.files.length - 6} more '
+                'file${offer.files.length - 6 == 1 ? '' : 's'}',
+              ),
+            ),
         ],
       ),
       actions: [
@@ -158,10 +167,7 @@ class _OfferRequest extends ConsumerWidget {
           child: const Text('Decline'),
         ),
         ElevatedButton(
-          onPressed: () {
-            ref.read(nearbyReceiveProvider.notifier).acceptOffer();
-            router.push('/nearby-receive');
-          },
+          onPressed: onAccept,
           child: const Text('Accept transfer'),
         ),
       ],
