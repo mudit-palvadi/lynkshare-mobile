@@ -79,6 +79,9 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
         _foreground = true;
         _sync();
       case AppLifecycleState.inactive:
+        // Focus can be lost while the app is still visible (notification
+        // shade, split screen); keep the receiver discoverable.
+        break;
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
         _foreground = false;

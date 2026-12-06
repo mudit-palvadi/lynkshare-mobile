@@ -77,6 +77,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(notifier.starts, 1);
 
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(notifier.cancels, 0);
+
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pump();
     expect(notifier.cancels, 1);
