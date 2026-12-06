@@ -198,6 +198,11 @@ void main() {
 
         expect(find.byType(HomeSettingsScreen), findsOneWidget);
         expect(find.text('Download folder'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('v0.1.0+122'),
+          300,
+          scrollable: find.byType(Scrollable).last,
+        );
         expect(find.text('v0.1.0+122'), findsOneWidget);
         container.read(appRouterProvider).pop();
         await tester.pumpAndSettle();

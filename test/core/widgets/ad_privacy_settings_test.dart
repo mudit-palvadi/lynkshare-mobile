@@ -67,6 +67,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Ad privacy options'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       final control = find.widgetWithText(OutlinedButton, 'Ad privacy options');
       await tester.tap(control);
       await tester.pumpAndSettle();

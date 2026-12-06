@@ -176,6 +176,53 @@ void main() {
       expect(transport.sent, hasLength(1 + 2 + 253));
     });
 
+    test('accepts a same-id peer from another phone', () async {
+      final transport = FakeDiscoveryTransport();
+      final service = createService(transport);
+      addTearDown(service.stop);
+      await service.startAdvertising();
+
+      transport.emit(
+        data: LanDiscoveryCodec.encode(
+          LanDiscoveryPacket(
+            type: LanDiscoveryType.announce,
+            id: idOf('a1b2c3d4'),
+            name: 'Cloned phone',
+            port: 40101,
+            caps: const LanCapabilities(),
+            nonce: bytes(16),
+            timestamp: 2,
+          ),
+        ),
+        address: InternetAddress('192.168.1.9'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(service.peers, hasLength(1));
+      expect(service.peers.single.name, 'Cloned phone');
+      expect(service.peers.single.address.address, '192.168.1.9');
+
+      // A packet from our own address is still filtered as self.
+      transport.emit(
+        data: LanDiscoveryCodec.encode(
+          LanDiscoveryPacket(
+            type: LanDiscoveryType.announce,
+            id: idOf('a1b2c3d4'),
+            name: 'This phone',
+            port: 40102,
+            caps: const LanCapabilities(),
+            nonce: bytes(16),
+            timestamp: 3,
+          ),
+        ),
+        address: InternetAddress('192.168.1.5'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(service.peers, hasLength(1));
+      expect(service.peers.single.name, 'Cloned phone');
+    });
+
     test('remembers an announced peer', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
