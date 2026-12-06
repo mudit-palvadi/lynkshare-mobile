@@ -207,6 +207,13 @@ class _Waiting extends StatelessWidget {
             'Enter the address on the sender screen.',
             textAlign: TextAlign.center,
           ),
+        ] else ...[
+          const SizedBox(height: 16),
+          const Text(
+            'No Wi-Fi or hotspot address was found. Check that Wi-Fi or the '
+            'hotspot is on, then wait a few seconds.',
+            textAlign: TextAlign.center,
+          ),
         ],
         const SizedBox(height: 28),
         OutlinedButton(onPressed: onStop, child: const Text('Stop receiving')),

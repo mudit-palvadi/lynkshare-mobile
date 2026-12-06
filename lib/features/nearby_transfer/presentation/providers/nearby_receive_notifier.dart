@@ -53,18 +53,14 @@ final lanLocalAddressesProvider = FutureProvider.autoDispose<List<String>>((
       includeLoopback: false,
     );
     final lan = <InternetAddress>[];
-    final other = <InternetAddress>[];
     for (final interface in interfaces) {
       if (LanLocalAddresses.isVpnInterface(interface.name)) continue;
-      final target = LanLocalAddresses.isLanInterface(interface.name)
-          ? lan
-          : other;
-      target.addAll(interface.addresses);
+      if (!LanLocalAddresses.isLanInterface(interface.name)) continue;
+      lan.addAll(interface.addresses);
     }
-    return [
-      ...LanLocalAddresses.preferred(lan),
-      ...LanLocalAddresses.preferred(other),
-    ];
+    // Do not offer a cellular or VPN address as a manual LAN fallback; the
+    // other phone cannot route to it.
+    return LanLocalAddresses.preferred(lan);
   } catch (_) {
     return const [];
   }

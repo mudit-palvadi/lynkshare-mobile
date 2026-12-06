@@ -32,9 +32,12 @@ void main() {
   test('classifies VPN, Wi-Fi and hotspot interface names', () {
     expect(LanLocalAddresses.isVpnInterface('tun0'), isTrue);
     expect(LanLocalAddresses.isVpnInterface('ppp0'), isTrue);
+    expect(LanLocalAddresses.isVpnInterface('tailscale0'), isTrue);
+    expect(LanLocalAddresses.isVpnInterface('utun0'), isTrue);
     expect(LanLocalAddresses.isVpnInterface('wlan0'), isFalse);
     expect(LanLocalAddresses.isLanInterface('wlan0'), isTrue);
     expect(LanLocalAddresses.isLanInterface('ap0'), isTrue);
+    expect(LanLocalAddresses.isLanInterface('softap0'), isTrue);
     expect(LanLocalAddresses.isLanInterface('rmnet_data0'), isFalse);
   });
 
