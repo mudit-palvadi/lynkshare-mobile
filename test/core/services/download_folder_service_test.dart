@@ -206,6 +206,67 @@ void main() {
     expect(args['mimeType'], 'application/pdf');
   });
 
+  test('a cloud tree is not used for received files', () async {
+    const cloudTree =
+        'content://com.google.android.apps.docs.storage/tree/cloud';
+    SharedPreferences.setMockInitialValues({
+      'lynk_download_tree_uri': cloudTree,
+    });
+    var calls = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          calls++;
+          return null;
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    expect(
+      await DownloadFolderService().publish(
+        sourcePath: '/cache/report.pdf',
+        fileName: 'report.pdf',
+      ),
+      isNull,
+    );
+    expect(
+      await DownloadFolderService().publishNamed(
+        sourcePath: '/cache/report.pdf',
+        fileName: 'report.pdf',
+      ),
+      isNull,
+    );
+    expect(calls, 0);
+  });
+
+  test('choosing a cloud folder is refused', () async {
+    const cloudTree =
+        'content://com.google.android.apps.docs.storage/tree/cloud';
+    SharedPreferences.setMockInitialValues({});
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'pickFolder') return cloudTree;
+          return null;
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    await expectLater(
+      DownloadFolderService().choose(),
+      throwsA(
+        isA<PlatformException>().having(
+          (error) => error.code,
+          'code',
+          'cloud_folder',
+        ),
+      ),
+    );
+    expect(await DownloadFolderService().treeUri(), isNull);
+  });
+
   test('publishes to MediaStore when no folder is chosen', () async {
     MethodCall? seen;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

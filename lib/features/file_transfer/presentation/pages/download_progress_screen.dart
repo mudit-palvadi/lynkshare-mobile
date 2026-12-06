@@ -222,7 +222,9 @@ class _DownloadProgressScreenState
                             itemCount: state.downloadedPaths.length,
                             itemBuilder: (context, index) {
                               final path = state.downloadedPaths[index];
-                              final fileName = path.split('/').last;
+                              final fileName = index < state.downloadFiles.length
+                                  ? state.downloadFiles[index].name
+                                  : path.split('/').last;
                               return Card(
                                 margin: const EdgeInsets.only(bottom: 8),
                                 child: ListTile(
