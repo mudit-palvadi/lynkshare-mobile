@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/routing/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'features/nearby_transfer/presentation/widgets/nearby_presence_host.dart';
 import 'core/theme/theme_mode_provider.dart';
 import 'core/widgets/ad_consent_gate.dart';
 import 'features/onboarding/presentation/providers/onboarding_provider.dart';
@@ -101,6 +102,10 @@ class _RoutedApp extends ConsumerWidget {
       darkTheme: AppTheme.darkTheme,
       themeMode: ref.watch(themeModeProvider),
       routerConfig: router,
+      builder: (context, child) => NearbyPresenceHost(
+        router: router,
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }

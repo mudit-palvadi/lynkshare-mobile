@@ -2,9 +2,11 @@ import 'package:client/core/theme/app_theme.dart';
 import 'package:client/features/nearby_transfer/data/storage/lan_file_publisher.dart';
 import 'package:client/features/nearby_transfer/presentation/pages/nearby_receive_screen.dart';
 import 'package:client/features/nearby_transfer/presentation/providers/nearby_receive_notifier.dart';
+import 'package:client/features/onboarding/presentation/providers/onboarding_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
   FakeNearbyReceiveNotifier(this.initial);
@@ -41,10 +43,15 @@ Future<FakeNearbyReceiveNotifier> pumpScreen(
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
   }
+  SharedPreferences.setMockInitialValues(<String, Object>{});
+  final prefs = await SharedPreferences.getInstance();
   final notifier = FakeNearbyReceiveNotifier(state);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [nearbyReceiveProvider.overrideWith(() => notifier)],
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        nearbyReceiveProvider.overrideWith(() => notifier),
+      ],
       child: MaterialApp(
         theme: AppTheme.lightTheme,
         home: const NearbyReceiveScreen(),

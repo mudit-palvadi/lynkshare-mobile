@@ -23,6 +23,7 @@ import '../../data/transport/lan_secure_channel.dart';
 import '../../data/transport/lan_server.dart';
 import '../../data/transport/lan_transfer_engine.dart';
 import '../../data/transport/lan_transfer_rate.dart';
+import '../../../onboarding/presentation/providers/onboarding_provider.dart';
 import '../../../recent_transfers/data/models/recent_transfer_record_model.dart';
 import '../../../recent_transfers/domain/entities/recent_transfer_record.dart';
 import '../../../recent_transfers/presentation/providers/recent_transfers_notifier.dart';
@@ -83,8 +84,29 @@ final lanForegroundServiceProvider = Provider<LanTransferForegroundService>(
   (ref) => LanTransferForegroundService(),
 );
 
+final nearbyVisibilityProvider =
+    NotifierProvider<NearbyVisibilityNotifier, bool>(
+      NearbyVisibilityNotifier.new,
+    );
+
+class NearbyVisibilityNotifier extends Notifier<bool> {
+  static const String storageKey = 'nearby_visible_while_open';
+
+  @override
+  bool build() {
+    final prefs = ref.watch(sharedPreferencesProvider);
+    return prefs.getBool(storageKey) ?? true;
+  }
+
+  Future<void> setVisible(bool value) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    await prefs.setBool(storageKey, value);
+    state = value;
+  }
+}
+
 final nearbyReceiveProvider =
-    NotifierProvider.autoDispose<NearbyReceiveNotifier, NearbyReceiveState>(
+    NotifierProvider<NearbyReceiveNotifier, NearbyReceiveState>(
       NearbyReceiveNotifier.new,
     );
 
@@ -214,6 +236,8 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   final LanTransferRate _rate = LanTransferRate();
   bool _cancelled = false;
   bool _started = false;
+  bool _declinedOffer = false;
+  bool _restartAfterCancel = false;
 
   @override
   NearbyReceiveState build() {
@@ -228,6 +252,8 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     if (_started) return;
     _started = true;
     _cancelled = false;
+    _declinedOffer = false;
+    _restartAfterCancel = false;
     _peerKey = null;
     state = const NearbyReceiveState(phase: NearbyReceivePhase.starting);
     try {
@@ -353,11 +379,14 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   }
 
   void declineOffer() {
+    _declinedOffer = true;
     _offerDecision?.complete(false);
     _offerDecision = null;
   }
 
-  Future<void> cancel() async {
+  /// Rejects the current request but keeps the receiver visible.
+  Future<void> cancelRequest() async {
+    _restartAfterCancel = true;
     _cancelled = true;
     _offerDecision?.complete(false);
     _offerDecision = null;
@@ -365,11 +394,27 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     state = const NearbyReceiveState();
   }
 
+  Future<void> cancel() async {
+    _restartAfterCancel = false;
+    _declinedOffer = false;
+    _cancelled = true;
+    _offerDecision?.complete(false);
+    _offerDecision = null;
+    await _shutdown();
+    state = const NearbyReceiveState();
+  }
+
+  Future<void> resetToIdle() async {
+    await cancel();
+    if (ref.read(nearbyVisibilityProvider)) await start();
+  }
+
   Future<void> _acceptLoop(LanCheckpointStore store) async {
     final LanTransferForegroundService foreground =
         _foreground ?? ref.read(lanForegroundServiceProvider);
     _foreground = foreground;
     var restart = false;
+    String? restartNotice;
     try {
       while (!_cancelled) {
         final LanSecureChannel channel;
@@ -496,9 +541,14 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         return;
       }
     } catch (e) {
-      if (!_cancelled) {
+      if (_declinedOffer) {
+        _declinedOffer = false;
+        restart = true;
+      } else if (!_cancelled) {
         if (_canAutoRestart(e)) {
           restart = true;
+          restartNotice =
+              'Connection lost. Waiting for the sender to resume...';
         } else {
           state = state.copyWith(
             phase: NearbyReceivePhase.failed,
@@ -511,11 +561,11 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       _channel = null;
       await foreground.stop();
       await _stopAdvertising();
+      final shouldRestart = restart || _restartAfterCancel;
+      _restartAfterCancel = false;
       _started = false;
-      if (restart && !_cancelled) {
-        unawaited(
-          start(notice: 'Connection lost. Waiting for the sender to resume...'),
-        );
+      if (shouldRestart && ref.read(nearbyVisibilityProvider)) {
+        unawaited(start(notice: restartNotice));
       }
     }
   }

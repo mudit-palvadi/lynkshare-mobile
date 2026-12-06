@@ -1,0 +1,78 @@
+import 'package:client/core/theme/app_theme.dart';
+import 'package:client/features/nearby_transfer/presentation/providers/nearby_receive_notifier.dart';
+import 'package:client/features/nearby_transfer/presentation/widgets/nearby_presence_host.dart';
+import 'package:client/features/onboarding/presentation/providers/onboarding_provider.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
+  int starts = 0;
+  int cancels = 0;
+
+  @override
+  NearbyReceiveState build() =>
+      const NearbyReceiveState(phase: NearbyReceivePhase.waiting);
+
+  @override
+  Future<void> start({String? notice}) async {
+    starts++;
+  }
+
+  @override
+  Future<void> cancel() async {
+    cancels++;
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('starts while foreground and stops while backgrounded', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'has_onboarded': true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final notifier = FakeNearbyReceiveNotifier();
+    final router = GoRouter(
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (_, _) => const Scaffold(body: Text('home')),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          nearbyReceiveProvider.overrideWith(() => notifier),
+        ],
+        child: MaterialApp.router(
+          theme: AppTheme.lightTheme,
+          routerConfig: router,
+          builder: (context, child) => NearbyPresenceHost(
+            router: router,
+            child: child ?? const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(notifier.starts, 1);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(notifier.cancels, 1);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(notifier.starts, 2);
+  });
+}
