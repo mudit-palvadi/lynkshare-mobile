@@ -5,9 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/routing/app_router.dart';
 import 'core/theme/app_theme.dart';
-import 'features/nearby_transfer/presentation/widgets/nearby_presence_host.dart';
 import 'core/theme/theme_mode_provider.dart';
 import 'core/widgets/ad_consent_gate.dart';
+import 'features/nearby_transfer/presentation/widgets/nearby_presence_host.dart';
 import 'features/onboarding/presentation/providers/onboarding_provider.dart';
 
 void main() async {
