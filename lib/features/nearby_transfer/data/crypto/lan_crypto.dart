@@ -480,7 +480,8 @@ class LanHandshake {
     );
     LanCodec.require(
       hello.from.id != ack.from.id,
-      'A device cannot pair with itself.',
+      'Both phones are using the same LynkShare identity. Reset nearby '
+      'identity on one phone in Settings, then try again.',
     );
   }
 

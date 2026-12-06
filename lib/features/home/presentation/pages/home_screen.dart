@@ -11,7 +11,6 @@ import '../../../../core/utils/permission_helper.dart';
 import '../../../../core/widgets/whats_new_dialog.dart';
 import '../../../file_transfer/presentation/providers/upload_notifier.dart';
 import '../../../file_transfer/presentation/providers/upload_state.dart';
-import '../../../nearby_transfer/presentation/widgets/nearby_visibility_card.dart';
 import '../../../onboarding/presentation/providers/home_tutorial_provider.dart';
 import '../../../onboarding/presentation/widgets/home_coach_marks.dart';
 import '../../../recent_transfers/presentation/providers/recent_transfers_notifier.dart';
@@ -193,8 +192,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ),
                         const SizedBox(height: 16),
                       ],
-                      const NearbyVisibilityCard(),
-                      const SizedBox(height: 16),
                       ...switch (destination) {
                         HomeDestination.send => _sendContent(context),
                         HomeDestination.receive => _receiveContent(context),

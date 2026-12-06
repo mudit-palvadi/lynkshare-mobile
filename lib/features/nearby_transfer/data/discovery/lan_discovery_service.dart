@@ -132,11 +132,7 @@ class LanDiscoveryService {
       _bindPort >= 0 && _bindPort <= 65535,
       'Bind port is out of range.',
     );
-    _registry = LanDiscoveryRegistry(
-      now: _now,
-      staleAfter: staleAfter,
-      selfId: deviceId,
-    );
+    _registry = LanDiscoveryRegistry(now: _now, staleAfter: staleAfter);
     final random = Random.secure();
     _nonce = Uint8List.fromList(
       List<int>.generate(16, (_) => random.nextInt(256)),
@@ -168,6 +164,7 @@ class LanDiscoveryService {
   Timer? _pruneTimer;
   StreamSubscription<LanDiscoveryDatagram>? _subscription;
   Future<void>? _bindFuture;
+  Set<String> _localIps = const {};
   bool _advertising = false;
   bool _stopped = false;
   bool _lockAcquired = false;
@@ -325,7 +322,12 @@ class LanDiscoveryService {
     } on LanProtocolException {
       return;
     }
-    if (packet.id == deviceId) return;
+    // Ignore our own looped-back packets. A cloned install can share our id on
+    // another phone, so only a packet from one of our own addresses is self.
+    if (packet.id == deviceId &&
+        (_localIps.isEmpty || _localIps.contains(datagram.address.address))) {
+      return;
+    }
 
     if (packet.type == LanDiscoveryType.query) {
       if (!_advertising) return;
@@ -369,7 +371,9 @@ class LanDiscoveryService {
 
   Future<List<InternetAddress>> _safeLocalAddresses() async {
     try {
-      return await _localAddresses();
+      final addresses = await _localAddresses();
+      _localIps = {for (final address in addresses) address.address};
+      return addresses;
     } catch (_) {
       return const [];
     }

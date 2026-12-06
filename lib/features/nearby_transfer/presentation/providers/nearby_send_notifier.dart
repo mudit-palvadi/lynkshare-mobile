@@ -701,6 +701,15 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     state = const NearbySendState();
   }
 
+  /// Drops the cached identity after the receiver resets it in Settings.
+  Future<void> resetIdentity() async {
+    _identity = null;
+    await _stopDiscovery();
+    if (_sources.isNotEmpty && !_cancelled) {
+      await startScan();
+    }
+  }
+
   Future<void> trustPeer() async {
     final peer = state.selectedPeer;
     final key = _completedPeerKey;
