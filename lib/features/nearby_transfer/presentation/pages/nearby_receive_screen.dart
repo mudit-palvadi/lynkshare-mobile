@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/services/download_folder_service.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/file_size_formatter.dart';
+import '../../data/discovery/lan_platform_service.dart';
 import '../../data/storage/lan_file_publisher.dart';
 import '../providers/nearby_receive_notifier.dart';
 import '../widgets/transfer_progress_details.dart';
@@ -20,6 +23,7 @@ class NearbyReceiveScreen extends ConsumerStatefulWidget {
 
 class _NearbyReceiveScreenState extends ConsumerState<NearbyReceiveScreen> {
   bool _stopped = false;
+  late final LanPlatform _platform;
 
   Future<void> _stopReceiving() async {
     setState(() => _stopped = true);
@@ -36,12 +40,20 @@ class _NearbyReceiveScreenState extends ConsumerState<NearbyReceiveScreen> {
   @override
   void initState() {
     super.initState();
+    _platform = ref.read(lanPlatformProvider);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
+        unawaited(_platform.setKeepScreenOn(true));
         ref.read(nearbyVisibilityProvider.notifier).setVisible(true);
         ref.read(nearbyReceiveProvider.notifier).start();
       }
     });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_platform.setKeepScreenOn(false));
+    super.dispose();
   }
 
   @override
@@ -163,6 +175,11 @@ class _Waiting extends StatelessWidget {
         const SizedBox(height: 8),
         const Text(
           'New senders will show a matching code here. Trusted devices skip it.',
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Keep this screen open while the other phone finds this device.',
           textAlign: TextAlign.center,
         ),
         if (state.errorMessage != null) ...[

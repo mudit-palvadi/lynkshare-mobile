@@ -42,6 +42,8 @@ class LanReceiverServer {
   bool _accepting = false;
   bool _closed = false;
 
+  static const int preferredDataPort = 53318;
+
   int get port => server.port;
 
   static Future<LanReceiverServer> start({
@@ -56,7 +58,17 @@ class LanReceiverServer {
   }) async {
     LanCodec.asDeviceId(identity.id, 'identity.id');
     LanCodec.validateDeviceName(deviceName);
-    final server = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
+    ServerSocket server;
+    try {
+      // A stable data port keeps a manual address valid across a receiver
+      // restart. Fall back to an ephemeral port if another process owns it.
+      server = await ServerSocket.bind(
+        InternetAddress.anyIPv4,
+        preferredDataPort,
+      );
+    } on SocketException {
+      server = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
+    }
     return LanReceiverServer._(
       server: server,
       identity: identity,

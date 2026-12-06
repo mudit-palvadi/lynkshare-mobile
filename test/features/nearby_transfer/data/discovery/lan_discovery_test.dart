@@ -222,8 +222,17 @@ void main() {
       }
     });
 
-    test('accepts Wi-Fi and Ethernet interfaces', () {
-      for (final name in ['wlan0', 'wifi0', 'en0', 'eth0', 'Wi-Fi']) {
+    test('accepts Wi-Fi, hotspot and Ethernet interfaces', () {
+      for (final name in [
+        'wlan0',
+        'wifi0',
+        'en0',
+        'eth0',
+        'Wi-Fi',
+        'ap0',
+        'softap0',
+        'swlan0',
+      ]) {
         expect(
           LanInterfaces.isLikelyLan(name),
           isTrue,

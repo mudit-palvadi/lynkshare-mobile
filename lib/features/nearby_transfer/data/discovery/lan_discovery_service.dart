@@ -37,6 +37,9 @@ abstract class LanDiscoveryTransport {
 /// UDP broadcast transport on the discovery port.
 class UdpLanDiscoveryTransport implements LanDiscoveryTransport {
   RawDatagramSocket? _socket;
+  Future<void>? _binding;
+  int _bindCount = 0;
+  bool _disposed = false;
   final StreamController<LanDiscoveryDatagram> _controller =
       StreamController<LanDiscoveryDatagram>.broadcast();
 
@@ -45,7 +48,29 @@ class UdpLanDiscoveryTransport implements LanDiscoveryTransport {
 
   @override
   Future<void> bind({required int port}) async {
-    if (_socket != null) return;
+    if (_disposed) {
+      throw StateError('The LAN discovery transport has been disposed.');
+    }
+    if (_socket != null) {
+      _bindCount++;
+      return;
+    }
+    final binding = _binding;
+    if (binding != null) {
+      await binding;
+      _bindCount++;
+      return;
+    }
+    final next = _bind(port);
+    _binding = next;
+    try {
+      await next;
+    } finally {
+      _binding = null;
+    }
+  }
+
+  Future<void> _bind(int port) async {
     final socket = await RawDatagramSocket.bind(
       InternetAddress.anyIPv4,
       port,
@@ -53,6 +78,7 @@ class UdpLanDiscoveryTransport implements LanDiscoveryTransport {
     );
     socket.broadcastEnabled = true;
     _socket = socket;
+    _bindCount = 1;
     socket.listen(
       (event) {
         if (event != RawSocketEvent.read) return;
@@ -85,6 +111,20 @@ class UdpLanDiscoveryTransport implements LanDiscoveryTransport {
 
   @override
   Future<void> close() async {
+    if (_bindCount > 1) {
+      _bindCount--;
+      return;
+    }
+    _bindCount = 0;
+    _socket?.close();
+    _socket = null;
+  }
+
+  /// Closes the shared socket and its stream for good. The provider owns this.
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _bindCount = 0;
     _socket?.close();
     _socket = null;
     if (!_controller.isClosed) {
@@ -196,11 +236,17 @@ class LanDiscoveryService {
     final locals = await _safeLocalAddresses();
     final seen = <String>{};
     final query = LanDiscoveryCodec.encode(_packet(LanDiscoveryType.query));
+    var sent = 0;
     for (final local in locals) {
       for (final address in LanSubnetSweep.addresses(local)) {
         if (_stopped) return;
         if (!seen.add(address.address)) continue;
         await transport.send(query, address, discoveryPort);
+        sent++;
+        // Android drops a tight 253-packet burst on some Wi-Fi drivers.
+        if (sent % 16 == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+        }
       }
     }
   }

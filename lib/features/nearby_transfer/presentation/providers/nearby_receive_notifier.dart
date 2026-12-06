@@ -82,6 +82,14 @@ final lanKnownPeerStoreProvider = Provider<LanKnownPeerStore>(
   (ref) => LanKnownPeerStore(),
 );
 
+/// One UDP socket for discovery, shared by the app-open receiver and the
+/// sender's scanner. Two sockets cannot both receive port 53317 datagrams.
+final lanDiscoveryTransportProvider = Provider<UdpLanDiscoveryTransport>((ref) {
+  final transport = UdpLanDiscoveryTransport();
+  ref.onDispose(() => unawaited(transport.dispose()));
+  return transport;
+});
+
 final lanFreeSpaceProvider = Provider<LanFreeSpaceProvider>(
   (ref) => LanFreeSpaceService(),
 );
@@ -239,6 +247,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   LanTransferForegroundService? _foreground;
   Completer<bool>? _offerDecision;
   Uint8List? _peerKey;
+  Timer? _addressTimer;
   final LanTransferRate _rate = LanTransferRate();
   bool _cancelled = false;
   bool _started = false;
@@ -305,7 +314,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
                 .join('\n');
       final platform = ref.read(lanPlatformProvider);
       final discovery = LanDiscoveryService(
-        transport: UdpLanDiscoveryTransport(),
+        transport: ref.read(lanDiscoveryTransportProvider),
         deviceId: identity.id,
         deviceName: deviceName,
         dataPort: server.port,
@@ -348,6 +357,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
                 : 'Automatic discovery is blocked on this Wi-Fi. Enter the '
                       'address below on the sender.'),
       );
+      _startAddressRefresh();
       unawaited(_acceptLoop(store));
     } catch (e) {
       if (!_cancelled) {
@@ -423,6 +433,35 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   Future<void> resetToIdle() async {
     await cancel();
     if (ref.read(nearbyVisibilityProvider)) await start();
+  }
+
+  void _startAddressRefresh() {
+    _addressTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_cancelled || _server == null) return;
+      final phase = state.phase;
+      if (phase != NearbyReceivePhase.waiting &&
+          phase != NearbyReceivePhase.pairing &&
+          phase != NearbyReceivePhase.offer) {
+        return;
+      }
+      unawaited(_refreshAddress());
+    });
+  }
+
+  Future<void> _refreshAddress() async {
+    final server = _server;
+    if (server == null) return;
+    final addresses = await ref.read(lanLocalAddressesProvider.future);
+    if (addresses.isEmpty || _cancelled || _server == null) return;
+    final address = addresses
+        .take(3)
+        .map((item) => '$item:${server.port}')
+        .join('\n');
+    if (address != state.connectionAddress) {
+      state = state.copyWith(connectionAddress: address);
+    }
+    unawaited(_discovery?.reannounce());
+    unawaited(_mdns?.reannounce());
   }
 
   Future<void> _acceptLoop(LanCheckpointStore store) async {
@@ -573,6 +612,8 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         }
       }
     } finally {
+      _addressTimer?.cancel();
+      _addressTimer = null;
       await _channel?.close();
       _channel = null;
       await foreground.stop();
@@ -652,6 +693,8 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   }
 
   Future<void> _shutdown() async {
+    _addressTimer?.cancel();
+    _addressTimer = null;
     await _channel?.close();
     _channel = null;
     await _stopAdvertising();
