@@ -6,6 +6,15 @@ import 'package:client/features/nearby_transfer/presentation/providers/nearby_se
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+class CountingNotifier extends NearbySendNotifier {
+  int scans = 0;
+
+  @override
+  Future<void> startScan() async {
+    scans++;
+  }
+}
+
 class FakePicker implements LanSafPicker {
   FakePicker(this.files);
 
@@ -37,8 +46,12 @@ void main() {
         mime: 'text/plain',
       ),
     ]);
+    final notifier = CountingNotifier();
     final container = ProviderContainer(
-      overrides: [lanSafPickerProvider.overrideWithValue(picker)],
+      overrides: [
+        lanSafPickerProvider.overrideWithValue(picker),
+        nearbySendProvider.overrideWith(() => notifier),
+      ],
     );
     addTearDown(container.dispose);
     final sub = container.listen(nearbySendProvider, (_, _) {});
@@ -50,6 +63,7 @@ void main() {
     expect(state.phase, NearbySendPhase.picked);
     expect(state.files.map((file) => file.name), ['a.txt', 'b.txt']);
     expect(state.peers, isEmpty);
+    expect(notifier.scans, 1);
   });
 
   test('rejects a selection above the file cap', () async {

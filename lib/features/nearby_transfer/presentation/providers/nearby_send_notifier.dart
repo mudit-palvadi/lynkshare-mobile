@@ -216,6 +216,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
         for (final file in files) LanSafFileSource(file: file, picker: picker),
       ];
       state = NearbySendState(phase: NearbySendPhase.picked, files: files);
+      unawaited(startScan());
     } catch (e) {
       if (!_cancelled) {
         state = state.copyWith(
