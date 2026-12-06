@@ -169,11 +169,11 @@ class RecentTransfersWidget extends ConsumerWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (DownloadFolderService.needsSaveToDevice(
-                  item.filePaths!.first,
+                if (item.filePaths!.any(
+                  DownloadFolderService.needsSaveToDevice,
                 ))
                   IconButton(
-                    tooltip: 'Save to device',
+                    tooltip: 'Save all to device',
                     onPressed: () => _saveToDevice(context, item),
                     icon: const Icon(Icons.download_rounded, size: 18),
                     padding: EdgeInsets.zero,
@@ -213,24 +213,39 @@ class RecentTransfersWidget extends ConsumerWidget {
   ) async {
     final paths = item.filePaths;
     if (paths == null || paths.isEmpty) return;
-    final name = item.fileNames.isEmpty
-        ? 'received_file'
-        : item.fileNames.first;
-    final saved = await DownloadFolderService().saveToDevice(
-      uri: paths.first,
-      fileName: name,
-      mimeType: DownloadFolderService.mimeTypeFor(name),
-    );
+    var saved = 0;
+    for (var index = 0; index < paths.length; index++) {
+      if (!DownloadFolderService.needsSaveToDevice(paths[index])) {
+        saved++;
+        continue;
+      }
+      final name = index < item.fileNames.length
+          ? item.fileNames[index]
+          : _fileNameFromUri(paths[index]);
+      final result = await DownloadFolderService().saveToDevice(
+        uri: paths[index],
+        fileName: name,
+        mimeType: DownloadFolderService.mimeTypeFor(name),
+      );
+      if (result != null) saved++;
+    }
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          saved == null
-              ? 'Could not save this file to the device.'
-              : 'Saved to ${DownloadFolderService.locationLabel(saved.uri)}.',
+          saved == 0
+              ? 'Could not save these files to the device.'
+              : 'Saved $saved of ${paths.length} '
+                    'file${paths.length == 1 ? '' : 's'} to the device.',
         ),
       ),
     );
+  }
+
+  String _fileNameFromUri(String uri) {
+    final segments = Uri.tryParse(uri)?.pathSegments;
+    final last = segments == null || segments.isEmpty ? null : segments.last;
+    return last == null || last.isEmpty ? 'received_file' : last;
   }
 
   Future<void> _resendFiles(

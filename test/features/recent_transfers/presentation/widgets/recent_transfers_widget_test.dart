@@ -181,6 +181,7 @@ void main() {
       expect(find.textContaining('Nearby'), findsOneWidget);
       expect(find.textContaining('Pixel 8'), findsOneWidget);
       expect(find.text('Open'), findsOneWidget);
+      expect(find.byTooltip('Save all to device'), findsOneWidget);
     });
 
     testWidgets('a nearby sent record without paths has no re-send', (
