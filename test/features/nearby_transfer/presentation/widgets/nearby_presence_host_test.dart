@@ -133,4 +133,60 @@ void main() {
       expect(notifier.resets, 1);
     },
   );
+
+  testWidgets('follows the router when it is recreated', (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'has_onboarded': true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final notifier = FakeNearbyReceiveNotifier();
+
+    GoRouter buildRouter(String initialLocation) => GoRouter(
+      initialLocation: initialLocation,
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (_, _) => const Scaffold(body: Text('home')),
+        ),
+        GoRoute(
+          path: '/nearby-receive',
+          builder: (_, _) => const Scaffold(body: Text('receive')),
+        ),
+      ],
+    );
+
+    Widget buildApp(GoRouter router) => ProviderScope(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        nearbyReceiveProvider.overrideWith(() => notifier),
+      ],
+      child: MaterialApp.router(
+        theme: AppTheme.lightTheme,
+        routerConfig: router,
+        builder: (context, child) => NearbyPresenceHost(
+          router: router,
+          child: child ?? const SizedBox.shrink(),
+        ),
+      ),
+    );
+
+    final first = buildRouter('/nearby-receive');
+    addTearDown(first.dispose);
+    await tester.pumpWidget(buildApp(first));
+    await tester.pumpAndSettle();
+
+    notifier.complete();
+    await tester.pump();
+    expect(notifier.resets, 0);
+
+    final second = buildRouter('/nearby-receive');
+    addTearDown(second.dispose);
+    await tester.pumpWidget(buildApp(second));
+    await tester.pumpAndSettle();
+    expect(notifier.resets, 0);
+
+    second.go('/');
+    await tester.pumpAndSettle();
+    expect(notifier.resets, 1);
+  });
 }

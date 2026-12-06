@@ -45,6 +45,15 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
   }
 
   @override
+  void didUpdateWidget(covariant NearbyPresenceHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.router != widget.router) {
+      oldWidget.router.routerDelegate.removeListener(_onRouteChanged);
+      widget.router.routerDelegate.addListener(_onRouteChanged);
+    }
+  }
+
+  @override
   void dispose() {
     widget.router.routerDelegate.removeListener(_onRouteChanged);
     WidgetsBinding.instance.removeObserver(this);
