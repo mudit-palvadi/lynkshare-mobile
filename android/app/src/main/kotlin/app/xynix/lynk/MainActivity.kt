@@ -15,6 +15,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.system.Os
+import android.view.WindowManager
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -95,6 +96,8 @@ class MainActivity : FlutterActivity() {
                     "ensureLocalNetworkPermission" -> ensureLocalNetworkPermission(result)
                     "acquireMulticastLock" -> acquireMulticastLock(result)
                     "releaseMulticastLock" -> releaseMulticastLock(result)
+                    "setKeepScreenOn" ->
+                        setKeepScreenOn(call.argument<Boolean>("on") ?: false, result)
                     "pickFiles" -> pickFiles(result)
                     "readAt" -> readAt(
                         uri = call.argument<String>("uri"),
@@ -182,6 +185,17 @@ class MainActivity : FlutterActivity() {
             result.success(null)
         } catch (e: Exception) {
             result.error("multicast_unlock_failed", e.message, null)
+        }
+    }
+
+    private fun setKeepScreenOn(on: Boolean, result: MethodChannel.Result) {
+        runOnUiThread {
+            if (on) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            result.success(null)
         }
     }
 

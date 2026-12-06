@@ -227,11 +227,13 @@ class LanInterfaces {
   static bool isLikelyLan(String name) {
     final lower = name.toLowerCase();
     for (final prefix in _rejectedPrefixes) {
-      if (lower.startsWith(prefix) || lower.contains(prefix)) return false;
+      if (lower.startsWith(prefix)) return false;
     }
     return lower.contains('wlan') ||
         lower.contains('wifi') ||
         lower.contains('wi-fi') ||
+        lower.contains('softap') ||
+        lower.startsWith('ap') ||
         lower.startsWith('en') ||
         lower.startsWith('eth') ||
         lower.startsWith('wl');

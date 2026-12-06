@@ -10,6 +10,9 @@ abstract class LanPlatform {
   Future<void> acquireMulticastLock();
 
   Future<void> releaseMulticastLock();
+
+  /// Keeps the screen awake while the receiver is waiting for a sender.
+  Future<void> setKeepScreenOn(bool on);
 }
 
 class LanPlatformService implements LanPlatform {
@@ -50,6 +53,15 @@ class LanPlatformService implements LanPlatform {
       // No lock is needed when the platform has no channel.
     }
   }
+
+  @override
+  Future<void> setKeepScreenOn(bool on) async {
+    try {
+      await _channel.invokeMethod<void>('setKeepScreenOn', {'on': on});
+    } on MissingPluginException {
+      // Tests, desktop and older Android builds do not have the channel.
+    }
+  }
 }
 
 class NoopLanPlatform implements LanPlatform {
@@ -63,4 +75,7 @@ class NoopLanPlatform implements LanPlatform {
 
   @override
   Future<void> releaseMulticastLock() async {}
+
+  @override
+  Future<void> setKeepScreenOn(bool on) async {}
 }

@@ -784,13 +784,12 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     final platform = ref.read(lanPlatformProvider);
     final deviceName = _deviceName(identity);
     final discovery = LanDiscoveryService(
-      transport: UdpLanDiscoveryTransport(),
+      // The same socket the app-open receiver advertises on. Binding a second
+      // ephemeral socket made the sender miss every 53317 announce.
+      transport: ref.read(lanDiscoveryTransportProvider),
       deviceId: identity.id,
       deviceName: deviceName,
       dataPort: 1,
-      // Bind an ephemeral port: the receiver may already hold 53317 while the
-      // app-level presence is on, and two sockets cannot share the datagrams.
-      bindPort: 0,
       platform: platform,
       knownPeers: ref.read(lanKnownPeerStoreProvider),
     );
