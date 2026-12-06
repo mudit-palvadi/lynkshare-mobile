@@ -22,6 +22,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.InputStream
 
 /**
  * Lets the user choose a download folder and writes finished files into it.
@@ -73,6 +74,12 @@ class MainActivity : FlutterActivity() {
                     )
                     "publishToMediaStore" -> publishToMediaStore(
                         sourcePath = call.argument<String>("sourcePath"),
+                        fileName = call.argument<String>("fileName"),
+                        mimeType = call.argument<String>("mimeType"),
+                        result = result,
+                    )
+                    "saveDocumentToMediaStore" -> saveDocumentToMediaStore(
+                        uri = call.argument<String>("uri"),
                         fileName = call.argument<String>("fileName"),
                         mimeType = call.argument<String>("mimeType"),
                         result = result,
@@ -491,42 +498,82 @@ class MainActivity : FlutterActivity() {
             return
         }
         try {
-            val mime =
-                mimeTypeForName(fileName)
-                    ?: mimeType?.takeIf { it.isNotBlank() }
-                    ?: "application/octet-stream"
-            val (collection, relativePath) = mediaDestination(mime)
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            File(sourcePath).inputStream().use { input ->
+                copyIntoMediaStore(input, fileName, mimeType, result)
             }
-            val uri =
-                contentResolver.insert(collection, values)
-                    ?: throw IllegalStateException("MediaStore refused the file")
-            try {
-                contentResolver.openOutputStream(uri, "w").use { output ->
-                    if (output == null) throw IllegalStateException("MediaStore is not writable")
-                    File(sourcePath).inputStream().use { input -> input.copyTo(output) }
-                }
-                val done = ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                }
-                contentResolver.update(uri, done, null, null)
-            } catch (e: Exception) {
-                contentResolver.delete(uri, null, null)
-                throw e
-            }
-            result.success(
-                mapOf(
-                    "uri" to uri.toString(),
-                    "name" to (displayName(uri) ?: fileName),
-                ),
-            )
         } catch (e: Exception) {
             result.error("publish_failed", e.message, null)
         }
+    }
+
+    /**
+     * Copies a document the app can already read (for example one saved in a
+     * cloud download folder) into local MediaStore, so Files/gallery can see
+     * it.
+     */
+    private fun saveDocumentToMediaStore(
+        uri: String?,
+        fileName: String?,
+        mimeType: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (uri == null || fileName == null) {
+            result.error("bad_args", "uri and fileName are required", null)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            result.success(null)
+            return
+        }
+        try {
+            contentResolver.openInputStream(Uri.parse(uri)).use { input ->
+                if (input == null) throw IllegalStateException("The document cannot be read")
+                copyIntoMediaStore(input, fileName, mimeType, result)
+            }
+        } catch (e: Exception) {
+            result.error("publish_failed", e.message, null)
+        }
+    }
+
+    private fun copyIntoMediaStore(
+        input: InputStream,
+        fileName: String,
+        mimeType: String?,
+        result: MethodChannel.Result,
+    ) {
+        val mime =
+            mimeTypeForName(fileName)
+                ?: mimeType?.takeIf { it.isNotBlank() }
+                ?: "application/octet-stream"
+        val (collection, relativePath) = mediaDestination(mime)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri =
+            contentResolver.insert(collection, values)
+                ?: throw IllegalStateException("MediaStore refused the file")
+        try {
+            contentResolver.openOutputStream(uri, "w").use { output ->
+                if (output == null) throw IllegalStateException("MediaStore is not writable")
+                input.copyTo(output)
+            }
+            val done = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            contentResolver.update(uri, done, null, null)
+        } catch (e: Exception) {
+            contentResolver.delete(uri, null, null)
+            throw e
+        }
+        result.success(
+            mapOf(
+                "uri" to uri.toString(),
+                "name" to (displayName(uri) ?: fileName),
+            ),
+        )
     }
 
     private fun mediaDestination(mime: String): Pair<Uri, String> {

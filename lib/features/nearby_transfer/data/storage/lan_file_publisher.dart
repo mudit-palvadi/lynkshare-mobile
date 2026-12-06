@@ -31,10 +31,17 @@ class LanFilePublisher {
     final safeName = FileNameSanitizer.safeFileName(fileName);
     final service = folders;
     if (service != null) {
-      final saved = await service.publishNamed(
-        sourcePath: sourcePath,
-        fileName: safeName,
-      );
+      PublishedFile? saved;
+      try {
+        saved = await service.publishNamed(
+          sourcePath: sourcePath,
+          fileName: safeName,
+          localOnly: true,
+        );
+      } catch (_) {
+        // A revoked or removed folder must not fail the transfer.
+        saved = null;
+      }
       if (saved != null) {
         return LanPublishedFile(uri: saved.uri, savedName: saved.name);
       }

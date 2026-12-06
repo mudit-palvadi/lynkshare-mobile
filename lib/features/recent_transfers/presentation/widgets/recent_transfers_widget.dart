@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/providers/download_notifier.dart';
+import '../../../../core/services/download_folder_service.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/file_size_formatter.dart';
 import '../../../file_transfer/presentation/providers/upload_notifier.dart';
@@ -165,26 +166,86 @@ class RecentTransfersWidget extends ConsumerWidget {
               ),
             )
           else if (item.filePaths != null && item.filePaths!.isNotEmpty)
-            OutlinedButton.icon(
-              // A file written into the user's folder is a document URI, so
-              // it opens through the grant rather than a path.
-              onPressed: () => ref
-                  .read(downloadProvider.notifier)
-                  .openFile(item.filePaths!.first),
-              icon: const Icon(Icons.folder_open, size: 14),
-              label: const Text('Open', style: TextStyle(fontSize: 12)),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (item.filePaths!.any(
+                  DownloadFolderService.needsSaveToDevice,
+                ))
+                  IconButton(
+                    tooltip: 'Save all to device',
+                    onPressed: () => _saveToDevice(context, item),
+                    icon: const Icon(Icons.download_rounded, size: 18),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                OutlinedButton.icon(
+                  // A file written into the user's folder is a document URI,
+                  // so it opens through the grant rather than a path.
+                  onPressed: () => ref
+                      .read(downloadProvider.notifier)
+                      .openFile(item.filePaths!.first),
+                  icon: const Icon(Icons.folder_open, size: 14),
+                  label: const Text('Open', style: TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                 ),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
+              ],
             ),
         ],
       ),
     );
+  }
+
+  Future<void> _saveToDevice(
+    BuildContext context,
+    RecentTransferRecord item,
+  ) async {
+    final paths = item.filePaths;
+    if (paths == null || paths.isEmpty) return;
+    var saved = 0;
+    for (var index = 0; index < paths.length; index++) {
+      if (!DownloadFolderService.needsSaveToDevice(paths[index])) {
+        saved++;
+        continue;
+      }
+      final name = index < item.fileNames.length
+          ? item.fileNames[index]
+          : _fileNameFromUri(paths[index]);
+      final result = await DownloadFolderService().saveToDevice(
+        uri: paths[index],
+        fileName: name,
+        mimeType: DownloadFolderService.mimeTypeFor(name),
+      );
+      if (result != null) saved++;
+    }
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          saved == 0
+              ? 'Could not save these files to the device.'
+              : 'Saved $saved of ${paths.length} '
+                    'file${paths.length == 1 ? '' : 's'} to the device.',
+        ),
+      ),
+    );
+  }
+
+  String _fileNameFromUri(String uri) {
+    final segments = Uri.tryParse(uri)?.pathSegments;
+    final last = segments == null || segments.isEmpty ? null : segments.last;
+    return last == null || last.isEmpty ? 'received_file' : last;
   }
 
   Future<void> _resendFiles(

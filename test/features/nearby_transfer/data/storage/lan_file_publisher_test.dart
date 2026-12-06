@@ -15,14 +15,17 @@ class FakeFolderService extends DownloadFolderService {
   final PublishedFile? mediaResult;
   int calls = 0;
   int mediaCalls = 0;
+  bool? localOnly;
   String? mediaMime;
 
   @override
   Future<PublishedFile?> publishNamed({
     required String sourcePath,
     required String fileName,
+    bool localOnly = false,
   }) async {
     calls++;
+    this.localOnly = localOnly;
     return result;
   }
 
@@ -94,6 +97,7 @@ void main() {
     );
 
     expect(folders.calls, 1);
+    expect(folders.localOnly, isTrue);
     expect(published.uri, 'content://folder/note.txt');
     expect(published.savedName, 'note.txt');
   });
