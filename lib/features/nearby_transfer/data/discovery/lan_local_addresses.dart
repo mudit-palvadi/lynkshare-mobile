@@ -11,6 +11,10 @@ class LanLocalAddresses {
         value.startsWith('tap') ||
         value.startsWith('ppp') ||
         value.startsWith('wg') ||
+        value.startsWith('tailscale') ||
+        value.startsWith('utun') ||
+        value.startsWith('ipsec') ||
+        value.startsWith('v4-') ||
         value.contains('vpn');
   }
 
@@ -19,9 +23,12 @@ class LanLocalAddresses {
     final value = name.toLowerCase();
     return value.startsWith('wlan') ||
         value.startsWith('swlan') ||
+        value.startsWith('softap') ||
         value.startsWith('ap') ||
         value.startsWith('p2p') ||
-        value.startsWith('eth');
+        value.startsWith('eth') ||
+        value.startsWith('rndis') ||
+        value.startsWith('usb');
   }
 
   /// Removes loopback, link-local and duplicate addresses, then puts private
