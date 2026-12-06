@@ -2,9 +2,11 @@ import 'package:client/core/theme/app_theme.dart';
 import 'package:client/features/nearby_transfer/data/storage/lan_file_publisher.dart';
 import 'package:client/features/nearby_transfer/presentation/pages/nearby_receive_screen.dart';
 import 'package:client/features/nearby_transfer/presentation/providers/nearby_receive_notifier.dart';
+import 'package:client/features/onboarding/presentation/providers/onboarding_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
   FakeNearbyReceiveNotifier(this.initial);
@@ -12,12 +14,15 @@ class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
   final NearbyReceiveState initial;
   bool trustRequested = false;
   bool alwaysTrustRequested = false;
+  int starts = 0;
 
   @override
   NearbyReceiveState build() => initial;
 
   @override
-  Future<void> start({String? notice}) async {}
+  Future<void> start({String? notice}) async {
+    starts++;
+  }
 
   @override
   Future<void> trustPeer({bool autoAccept = false}) async {
@@ -41,10 +46,15 @@ Future<FakeNearbyReceiveNotifier> pumpScreen(
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
   }
+  SharedPreferences.setMockInitialValues(<String, Object>{});
+  final prefs = await SharedPreferences.getInstance();
   final notifier = FakeNearbyReceiveNotifier(state);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [nearbyReceiveProvider.overrideWith(() => notifier)],
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        nearbyReceiveProvider.overrideWith(() => notifier),
+      ],
       child: MaterialApp(
         theme: AppTheme.lightTheme,
         home: const NearbyReceiveScreen(),
@@ -85,6 +95,26 @@ void main() {
       find.text('Enter the address on the sender screen.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('stopping shows an off state and can start again', (
+    tester,
+  ) async {
+    final notifier = await pumpScreen(
+      tester,
+      const NearbyReceiveState(phase: NearbyReceivePhase.waiting),
+    );
+
+    await tester.tap(find.text('Stop receiving'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Nearby receiving is off'), findsOneWidget);
+    expect(find.text('Other phones cannot find this device.'), findsOneWidget);
+
+    await tester.tap(find.text('Start receiving'));
+    await tester.pump();
+
+    expect(notifier.starts, 2);
   });
 
   testWidgets('shows a reconnect notice while waiting', (tester) async {

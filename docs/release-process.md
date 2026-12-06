@@ -54,7 +54,12 @@ The existing package, upload keystore and Play listing remain unchanged.
 4. Verify the next `100 + PROJECT_BUILD_NUMBER` is greater than every existing
    Play versionCode. The counter alone cannot guarantee this after manual uploads
    or a CI-app migration. Failed builds can consume numbers.
-5. Verify Google UMP on a registered test device: consent flow where required,
+5. Declare **Foreground Service permissions** under App content → **Data sync**
+   → **Network processing** → **Other**, with the user-initiated transfer and
+   progress-notification justification. Play rejects publication with "You must
+   let us know whether your app uses any Foreground Service permissions" even
+   when the manifest declaration is correct.
+6. Verify Google UMP on a registered test device: consent flow where required,
    no requests before eligibility, **Ad privacy options** in Settings when
    required, and withdrawal removing banners/preloaded ads. Transfers must remain
    usable when consent or ads are unavailable. Do not force consent geography in

@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../features/file_receive/presentation/pages/enter_code_screen.dart';
@@ -154,6 +155,9 @@ String? normalizeCustomSchemeLink(Uri uri) {
 /// recreates the router, which re-reads the platform default and lands on the
 /// link. A long-lived router with `refreshListenable` would lose that link.
 
+/// Used by the app-level nearby presence host to show request dialogs.
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
+
 @riverpod
 GoRouter appRouter(Ref ref) {
   final hasOnboarded = ref.watch(onboardingProvider);
@@ -166,6 +170,7 @@ GoRouter appRouter(Ref ref) {
   final pendingLink = PendingDeepLink.take();
 
   return GoRouter(
+    navigatorKey: rootNavigatorKey,
     // When a link is waiting, it must win over the platform default. On a warm
     // start the platform default is `/` and `initialLocation` would win
     // anyway, but if the app was *itself* launched by a link, the default is

@@ -65,6 +65,7 @@ void main() {
 
     expect(find.text('Active Transfer Session'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Send Files'));
     await tester.tap(find.text('Send Files'));
     await tester.pumpAndSettle();
 

@@ -136,6 +136,7 @@ void main() {
       final receiver = container.listen(receiverProvider, (_, _) {});
       addTearDown(receiver.close);
       await selectRole(tester, 'Receive');
+      await tester.ensureVisible(find.text('Show receiving QR'));
       await tester.tap(find.text('Show receiving QR'));
       await tester.pumpAndSettle();
 

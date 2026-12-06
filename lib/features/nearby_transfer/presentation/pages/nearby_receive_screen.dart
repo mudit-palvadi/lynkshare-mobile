@@ -17,11 +17,26 @@ class NearbyReceiveScreen extends ConsumerStatefulWidget {
 }
 
 class _NearbyReceiveScreenState extends ConsumerState<NearbyReceiveScreen> {
+  bool _stopped = false;
+
+  Future<void> _stopReceiving() async {
+    setState(() => _stopped = true);
+    await ref.read(nearbyVisibilityProvider.notifier).setVisible(false);
+    await ref.read(nearbyReceiveProvider.notifier).cancel();
+  }
+
+  Future<void> _startReceiving() async {
+    setState(() => _stopped = false);
+    await ref.read(nearbyVisibilityProvider.notifier).setVisible(true);
+    await ref.read(nearbyReceiveProvider.notifier).start();
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
+        ref.read(nearbyVisibilityProvider.notifier).setVisible(true);
         ref.read(nearbyReceiveProvider.notifier).start();
       }
     });
@@ -38,8 +53,7 @@ class _NearbyReceiveScreenState extends ConsumerState<NearbyReceiveScreen> {
               state.phase == NearbyReceivePhase.offer)
             IconButton(
               tooltip: 'Cancel',
-              onPressed: () =>
-                  ref.read(nearbyReceiveProvider.notifier).cancel(),
+              onPressed: _stopReceiving,
               icon: const Icon(Icons.close_rounded),
             ),
         ],
@@ -51,12 +65,21 @@ class _NearbyReceiveScreenState extends ConsumerState<NearbyReceiveScreen> {
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(24),
               child: switch (state.phase) {
+                NearbyReceivePhase.idle when _stopped => _Stopped(
+                  onStart: _startReceiving,
+                ),
                 NearbyReceivePhase.idle ||
                 NearbyReceivePhase.starting => const _Starting(),
-                NearbyReceivePhase.waiting => _Waiting(state: state),
+                NearbyReceivePhase.waiting => _Waiting(
+                  state: state,
+                  onStop: _stopReceiving,
+                ),
                 NearbyReceivePhase.pairing => _Pairing(state: state),
                 NearbyReceivePhase.offer => _Offer(state: state),
-                NearbyReceivePhase.transferring => _Transferring(state: state),
+                NearbyReceivePhase.transferring => _Transferring(
+                  state: state,
+                  onStop: _stopReceiving,
+                ),
                 NearbyReceivePhase.completed => _Completed(state: state),
                 NearbyReceivePhase.failed => _Failed(state: state),
               },
@@ -66,6 +89,33 @@ class _NearbyReceiveScreenState extends ConsumerState<NearbyReceiveScreen> {
       ),
     );
   }
+}
+
+class _Stopped extends StatelessWidget {
+  const _Stopped({required this.onStart});
+
+  final VoidCallback onStart;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      const SizedBox(height: 60),
+      const Icon(Icons.wifi_tethering_off_rounded, size: 56),
+      const SizedBox(height: 16),
+      Text(
+        'Nearby receiving is off',
+        style: Theme.of(context).textTheme.titleLarge,
+        textAlign: TextAlign.center,
+      ),
+      const SizedBox(height: 8),
+      const Text(
+        'Other phones cannot find this device.',
+        textAlign: TextAlign.center,
+      ),
+      const SizedBox(height: 24),
+      ElevatedButton(onPressed: onStart, child: const Text('Start receiving')),
+    ],
+  );
 }
 
 class _Starting extends StatelessWidget {
@@ -82,13 +132,14 @@ class _Starting extends StatelessWidget {
   );
 }
 
-class _Waiting extends ConsumerWidget {
-  const _Waiting({required this.state});
+class _Waiting extends StatelessWidget {
+  const _Waiting({required this.state, required this.onStop});
 
   final NearbyReceiveState state;
+  final VoidCallback onStop;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -139,10 +190,7 @@ class _Waiting extends ConsumerWidget {
           ),
         ],
         const SizedBox(height: 28),
-        OutlinedButton(
-          onPressed: () => ref.read(nearbyReceiveProvider.notifier).cancel(),
-          child: const Text('Stop receiving'),
-        ),
+        OutlinedButton(onPressed: onStop, child: const Text('Stop receiving')),
       ],
     );
   }
@@ -212,7 +260,8 @@ class _Pairing extends ConsumerWidget {
         ),
         const SizedBox(height: 28),
         OutlinedButton(
-          onPressed: () => ref.read(nearbyReceiveProvider.notifier).cancel(),
+          onPressed: () =>
+              ref.read(nearbyReceiveProvider.notifier).cancelRequest(),
           child: const Text('Cancel pairing'),
         ),
       ],
@@ -281,13 +330,14 @@ class _Offer extends ConsumerWidget {
   }
 }
 
-class _Transferring extends ConsumerWidget {
-  const _Transferring({required this.state});
+class _Transferring extends StatelessWidget {
+  const _Transferring({required this.state, required this.onStop});
 
   final NearbyReceiveState state;
+  final VoidCallback onStop;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     return Column(
       children: [
         const SizedBox(height: 60),
@@ -315,10 +365,7 @@ class _Transferring extends ConsumerWidget {
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 24),
-        OutlinedButton(
-          onPressed: () => ref.read(nearbyReceiveProvider.notifier).cancel(),
-          child: const Text('Cancel'),
-        ),
+        OutlinedButton(onPressed: onStop, child: const Text('Cancel')),
       ],
     );
   }
@@ -368,7 +415,10 @@ class _Completed extends ConsumerWidget {
         ],
         const SizedBox(height: 20),
         ElevatedButton(
-          onPressed: () => context.go('/home'),
+          onPressed: () async {
+            await ref.read(nearbyReceiveProvider.notifier).resetToIdle();
+            if (context.mounted) context.go('/home');
+          },
           child: const Text('Done'),
         ),
       ],
@@ -394,12 +444,18 @@ class _Failed extends ConsumerWidget {
         ),
         const SizedBox(height: 24),
         ElevatedButton(
-          onPressed: () => ref.read(nearbyReceiveProvider.notifier).start(),
+          onPressed: () async {
+            await ref.read(nearbyVisibilityProvider.notifier).setVisible(true);
+            await ref.read(nearbyReceiveProvider.notifier).start();
+          },
           child: const Text('Try again'),
         ),
         const SizedBox(height: 10),
         OutlinedButton(
-          onPressed: () => context.go('/home'),
+          onPressed: () async {
+            await ref.read(nearbyReceiveProvider.notifier).resetToIdle();
+            if (context.mounted) context.go('/home');
+          },
           child: const Text('Back to Home'),
         ),
       ],
