@@ -51,8 +51,9 @@ The existing package, upload keystore and Play listing remain unchanged.
    not verified by the build.
 3. Confirm Play's contains-ads declaration, Data safety, privacy policy, open-test
    countries and release availability match the app and configured SDKs.
-4. Verify the next `100 + PROJECT_BUILD_NUMBER` is greater than every existing
-   Play versionCode. The counter alone cannot guarantee this after manual uploads
+4. Verify the next `1000 + PROJECT_BUILD_NUMBER` is greater than every existing
+   Play versionCode. The offset clears manual builds and uploads, including the
+   unused 1000 AAB. The counter alone cannot guarantee this after manual uploads
    or a CI-app migration. Failed builds can consume numbers.
 5. Declare **Foreground Service permissions** under App content → **Data sync**
    → **Network processing** → **Other**, with the user-initiated transfer and

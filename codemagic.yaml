@@ -155,14 +155,16 @@ workflows:
       - name: Build release AAB
         script: |
           . $CM_BUILD_DIR/.admob-release.env
-          # versionCode = Codemagic project build counter + 100. Before starting
-          # a build, verify it exceeds every version already uploaded to Play.
+          # versionCode = Codemagic project build counter + 1000. The offset
+          # clears manual builds and uploads (including the unused 1000 AAB).
+          # Before starting a build, verify it exceeds every version already
+          # uploaded to Play.
           # --obfuscate + --split-debug-info keep the Dart symbols out of the
           # AAB and write them to build/symbols, which is uploaded as an
           # artifact so a Play crash report can still be de-obfuscated.
           set -eu
           shorebird release android --flutter-version=3.44.6 -- \
-            --build-number=$(($PROJECT_BUILD_NUMBER + 100)) \
+            --build-number=$(($PROJECT_BUILD_NUMBER + 1000)) \
             --obfuscate \
             --split-debug-info=build/symbols
 
@@ -210,7 +212,7 @@ workflows:
           release_name="$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | cut -d+ -f1)"
           mkdir -p build
           {
-            echo "SHOREBIRD_RELEASE_VERSION=${release_name}+$(($PROJECT_BUILD_NUMBER + 100))"
+            echo "SHOREBIRD_RELEASE_VERSION=${release_name}+$(($PROJECT_BUILD_NUMBER + 1000))"
             echo "SHOREBIRD_ENV_SHA256=$(openssl dgst -sha256 .env | awk '{print $NF}')"
             echo "FLUTTER_VERSION=3.44.6"
             echo "SOURCE_COMMIT=$(git rev-parse HEAD)"
