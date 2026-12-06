@@ -66,9 +66,13 @@ class DownloadFolderService {
   Future<PublishedFile?> publishNamed({
     required String sourcePath,
     required String fileName,
+    bool localOnly = false,
   }) async {
     final tree = await treeUri();
     if (tree == null) return null;
+    // Nearby receipts must stay on this device. A cloud folder chosen for
+    // internet downloads must not swallow a LAN file.
+    if (localOnly && !isLocalTree(tree)) return null;
     final result = await _channel
         .invokeMapMethod<String, Object?>('publishNamed', {
           'treeUri': tree,
@@ -103,6 +107,96 @@ class DownloadFolderService {
       final name = result['name'] as String?;
       if (uri == null || name == null) return null;
       return PublishedFile(uri: uri, name: name);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Whether a chosen tree is local storage rather than a cloud provider.
+  static bool isLocalTree(String? treeUri) {
+    final authority = treeUri == null ? null : Uri.tryParse(treeUri)?.authority;
+    return authority == 'com.android.externalstorage.documents' ||
+        authority == 'com.android.providers.downloads.documents' ||
+        authority == 'com.android.providers.media.documents';
+  }
+
+  /// A content URI that belongs to a cloud document provider, not local
+  /// storage or MediaStore.
+  static bool isCloudDocumentUri(String uri) {
+    if (!uri.startsWith('content://')) return false;
+    if (uri.startsWith('content://media/')) return false;
+    return !isLocalTree(uri);
+  }
+
+  /// True when this receipt should be copied out to local public storage
+  /// before the user can find it in Files/gallery.
+  static bool needsSaveToDevice(String uri) =>
+      uri.startsWith('file://') || isCloudDocumentUri(uri);
+
+  /// A short, human-readable destination for a published receipt.
+  static String locationLabel(String uri) {
+    if (uri.startsWith('content://media/external/downloads')) {
+      return 'Downloads / LynkShare';
+    }
+    if (uri.startsWith('content://media/external/video')) {
+      return 'Movies / LynkShare';
+    }
+    if (uri.startsWith('content://media/external/images')) {
+      return 'Pictures / LynkShare';
+    }
+    if (uri.startsWith('content://media/external/audio')) {
+      return 'Music / LynkShare';
+    }
+    if (uri.startsWith('content://media/')) return 'Device media';
+    if (uri.startsWith('content://')) {
+      final authority = Uri.tryParse(uri)?.authority ?? '';
+      if (authority.contains('docs')) return 'Google Drive';
+      if (isLocalTree(uri)) {
+        final label = displayName(uri);
+        return label == 'Chosen folder' ? 'Device storage' : label;
+      }
+      return 'Cloud folder';
+    }
+    if (uri.startsWith('file://')) return 'App storage';
+    return 'Device storage';
+  }
+
+  /// Copies a receipt that is still app-private or in a cloud folder into
+  /// MediaStore, so it becomes visible in Files/gallery.
+  Future<PublishedFile?> saveToDevice({
+    required String uri,
+    required String fileName,
+    required String mimeType,
+  }) async {
+    if (uri.startsWith('content://media/')) {
+      return PublishedFile(uri: uri, name: fileName);
+    }
+    if (uri.startsWith('file://')) {
+      try {
+        final file = File.fromUri(Uri.parse(uri));
+        if (!await file.exists()) return null;
+        return await publishToMediaStore(
+          sourcePath: file.path,
+          fileName: fileName,
+          mimeType: mimeType,
+        );
+      } catch (_) {
+        return null;
+      }
+    }
+    if (!isCloudDocumentUri(uri)) return null;
+    try {
+      final result = await _channel.invokeMapMethod<String, Object?>(
+        'saveDocumentToMediaStore',
+        {'uri': uri, 'fileName': fileName, 'mimeType': mimeType},
+      );
+      if (result == null) return null;
+      final savedUri = result['uri'] as String?;
+      final name = result['name'] as String?;
+      if (savedUri == null || name == null) return null;
+      return PublishedFile(uri: savedUri, name: name);
     } on PlatformException {
       return null;
     } on MissingPluginException {

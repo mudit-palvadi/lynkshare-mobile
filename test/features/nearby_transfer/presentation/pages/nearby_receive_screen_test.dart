@@ -223,6 +223,46 @@ void main() {
     expect(find.text('No app could open this file.'), findsOneWidget);
   });
 
+  testWidgets('saves a cloud-backed receipt to the device', (tester) async {
+    const channel = MethodChannel(DownloadFolderService.channelName);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'saveDocumentToMediaStore') {
+            return {
+              'uri': 'content://media/external/downloads/42',
+              'name': 'note.pdf',
+            };
+          }
+          return null;
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    await pumpScreen(
+      tester,
+      const NearbyReceiveState(
+        phase: NearbyReceivePhase.completed,
+        published: [
+          LanPublishedFile(
+            uri: 'content://com.google.android.apps.docs.storage/document/x',
+            savedName: 'note.pdf',
+          ),
+        ],
+      ),
+    );
+
+    expect(find.textContaining('Google Drive'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Save to device'));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.text('Saved to Downloads / LynkShare.'), findsOneWidget);
+  });
+
   testWidgets('can always accept from the sender', (tester) async {
     final notifier = await pumpScreen(
       tester,

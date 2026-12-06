@@ -134,6 +134,78 @@ void main() {
     expect(args['mimeType'], 'application/pdf');
   });
 
+  test('separates local trees from cloud folders', () {
+    expect(
+      DownloadFolderService.isLocalTree(
+        'content://com.android.externalstorage.documents/tree/primary%3ADownload',
+      ),
+      isTrue,
+    );
+    expect(
+      DownloadFolderService.isLocalTree(
+        'content://com.google.android.apps.docs.storage/tree/abc',
+      ),
+      isFalse,
+    );
+    expect(
+      DownloadFolderService.isCloudDocumentUri(
+        'content://com.google.android.apps.docs.storage/document/abc',
+      ),
+      isTrue,
+    );
+    expect(
+      DownloadFolderService.isCloudDocumentUri(
+        'content://media/external/downloads/42',
+      ),
+      isFalse,
+    );
+    expect(
+      DownloadFolderService.locationLabel(
+        'content://media/external/downloads/42',
+      ),
+      'Downloads / LynkShare',
+    );
+    expect(
+      DownloadFolderService.locationLabel(
+        'content://com.google.android.apps.docs.storage/document/abc',
+      ),
+      'Google Drive',
+    );
+  });
+
+  test('saves a cloud document into MediaStore', () async {
+    MethodCall? seen;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          seen = call;
+          return {
+            'uri': 'content://media/external/downloads/43',
+            'name': 'report (1).pdf',
+          };
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    final saved = await DownloadFolderService().saveToDevice(
+      uri: 'content://com.google.android.apps.docs.storage/document/report',
+      fileName: 'report.pdf',
+      mimeType: 'application/pdf',
+    );
+
+    expect(saved?.uri, 'content://media/external/downloads/43');
+    expect(saved?.name, 'report (1).pdf');
+    expect(seen?.method, 'saveDocumentToMediaStore');
+    final args = seen!.arguments as Map<Object?, Object?>;
+    expect(
+      args['uri'],
+      'content://com.google.android.apps.docs.storage/document/report',
+    );
+    expect(args['fileName'], 'report.pdf');
+    expect(args['mimeType'], 'application/pdf');
+  });
+
   test('publishes to MediaStore when no folder is chosen', () async {
     MethodCall? seen;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

@@ -402,7 +402,19 @@ class _Completed extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.check_rounded),
             title: Text(file.savedName),
-            trailing: const Icon(Icons.open_in_new_rounded),
+            subtitle: Text(DownloadFolderService.locationLabel(file.uri)),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (DownloadFolderService.needsSaveToDevice(file.uri))
+                  IconButton(
+                    tooltip: 'Save to device',
+                    onPressed: () => _saveReceived(context, file),
+                    icon: const Icon(Icons.download_rounded),
+                  ),
+                const Icon(Icons.open_in_new_rounded),
+              ],
+            ),
             onTap: () => _openReceived(context, file),
           ),
         if (state.peerId != null && state.peerName != null) ...[
@@ -442,6 +454,24 @@ Future<void> _openReceived(BuildContext context, LanPublishedFile file) async {
       const SnackBar(content: Text('No app could open this file.')),
     );
   }
+}
+
+Future<void> _saveReceived(BuildContext context, LanPublishedFile file) async {
+  final saved = await DownloadFolderService().saveToDevice(
+    uri: file.uri,
+    fileName: file.savedName,
+    mimeType: DownloadFolderService.mimeTypeFor(file.savedName),
+  );
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(
+        saved == null
+            ? 'Could not save this file to the device.'
+            : 'Saved to ${DownloadFolderService.locationLabel(saved.uri)}.',
+      ),
+    ),
+  );
 }
 
 class _Failed extends ConsumerWidget {
