@@ -39,20 +39,27 @@ class DownloadFolderService {
   Future<String?> choose() async {
     final picked = await _channel.invokeMethod<String>('pickFolder');
     if (picked == null || picked.isEmpty) return null;
+    if (!isLocalTree(picked)) {
+      throw PlatformException(
+        code: 'cloud_folder',
+        message: 'Choose a folder on this device.',
+      );
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_treeKey, picked);
     return picked;
   }
 
-  /// Copies [sourcePath] into the chosen folder.
+  /// Copies [sourcePath] into the chosen local folder.
   ///
-  /// Returns the new document URI, or null when no folder has been chosen.
+  /// Returns the new document URI, or null when no local folder has been
+  /// chosen. Cloud folders are never used for received files.
   Future<String?> publish({
     required String sourcePath,
     required String fileName,
   }) async {
     final tree = await treeUri();
-    if (tree == null) return null;
+    if (tree == null || !isLocalTree(tree)) return null;
     return _channel.invokeMethod<String>('publish', {
       'treeUri': tree,
       'sourcePath': sourcePath,
@@ -61,17 +68,17 @@ class DownloadFolderService {
     });
   }
 
-  /// Copies [sourcePath] into the chosen folder and returns the actual,
+  /// Copies [sourcePath] into the chosen local folder and returns the actual,
   /// collision-safe document name chosen by the provider.
   Future<PublishedFile?> publishNamed({
     required String sourcePath,
     required String fileName,
-    bool localOnly = false,
+    bool localOnly = true,
   }) async {
     final tree = await treeUri();
     if (tree == null) return null;
-    // Nearby receipts must stay on this device. A cloud folder chosen for
-    // internet downloads must not swallow a LAN file.
+    // Received files must stay on this device. A cloud folder chosen for
+    // other apps must not swallow a LynkShare receipt.
     if (localOnly && !isLocalTree(tree)) return null;
     final result = await _channel
         .invokeMapMethod<String, Object?>('publishNamed', {

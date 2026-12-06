@@ -449,9 +449,10 @@ class DownloadNotifier extends _$DownloadNotifier {
   Future<String> _deliverToUser(String localPath, String fileName) async {
     if (kIsWeb || !Platform.isAndroid) return localPath;
 
+    final service = DownloadFolderService();
     String? published;
     try {
-      published = await DownloadFolderService().publish(
+      published = await service.publish(
         sourcePath: localPath,
         fileName: fileName,
       );
@@ -461,6 +462,23 @@ class DownloadNotifier extends _$DownloadNotifier {
     if (published != null) {
       await File(localPath).delete();
       return published;
+    }
+
+    // No local folder (or the old choice was a cloud folder): publish into
+    // MediaStore so the file is visible in Files/gallery instead of being
+    // hidden in app-specific external storage.
+    try {
+      final media = await service.publishToMediaStore(
+        sourcePath: localPath,
+        fileName: fileName,
+        mimeType: DownloadFolderService.mimeTypeFor(fileName),
+      );
+      if (media != null) {
+        await File(localPath).delete();
+        return media.uri;
+      }
+    } on PlatformException {
+      // Fall through to app-specific external storage.
     }
 
     final external = await getExternalStorageDirectory();

@@ -52,8 +52,14 @@ class _DownloadFolderTileState extends State<DownloadFolderTile> {
           'Downloads will be saved to ${DownloadFolderService.displayName(picked)}.',
         );
       }
-    } on PlatformException {
-      if (mounted) _say('Could not open the folder picker.');
+    } on PlatformException catch (error) {
+      if (mounted) {
+        _say(
+          error.code == 'cloud_folder'
+              ? 'Choose a folder on this device, not a cloud folder.'
+              : 'Could not open the folder picker.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -70,7 +76,9 @@ class _DownloadFolderTileState extends State<DownloadFolderTile> {
     final treeUri = _treeUri;
     final label = treeUri == null
         ? 'App storage — tap to choose a folder'
-        : DownloadFolderService.displayName(treeUri);
+        : DownloadFolderService.isLocalTree(treeUri)
+        ? DownloadFolderService.displayName(treeUri)
+        : 'Cloud folder not used — tap to choose a local folder';
 
     return InkWell(
       onTap: _busy ? null : _choose,
