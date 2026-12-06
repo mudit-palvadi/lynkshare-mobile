@@ -105,6 +105,7 @@ class LanDiscoveryService {
     required this.deviceName,
     required this.dataPort,
     this.discoveryPort = 53317,
+    int? bindPort,
     this.announceInterval = const Duration(seconds: 2),
     this.staleAfter = const Duration(seconds: 6),
     this.multicastScanDelay = const Duration(milliseconds: 1200),
@@ -115,7 +116,8 @@ class LanDiscoveryService {
     Future<List<InternetAddress>> Function()? localAddresses,
   }) : _now = now ?? DateTime.now,
        _platform = platform ?? LanPlatformService(),
-       _localAddresses = localAddresses ?? _systemAddresses {
+       _localAddresses = localAddresses ?? _systemAddresses,
+       _bindPort = bindPort ?? discoveryPort {
     LanCodec.asDeviceId(deviceId, 'deviceId');
     LanCodec.validateDeviceName(deviceName);
     LanCodec.require(
@@ -125,6 +127,10 @@ class LanDiscoveryService {
     LanCodec.require(
       discoveryPort >= 1 && discoveryPort <= 65535,
       'Discovery port is out of range.',
+    );
+    LanCodec.require(
+      _bindPort >= 0 && _bindPort <= 65535,
+      'Bind port is out of range.',
     );
     _registry = LanDiscoveryRegistry(
       now: _now,
@@ -142,6 +148,7 @@ class LanDiscoveryService {
   final String deviceName;
   final int dataPort;
   final int discoveryPort;
+  final int _bindPort;
   final Duration announceInterval;
   final Duration staleAfter;
   final Duration multicastScanDelay;
@@ -289,7 +296,7 @@ class LanDiscoveryService {
     await _platform.acquireMulticastLock();
     _lockAcquired = true;
     try {
-      await transport.bind(port: discoveryPort);
+      await transport.bind(port: _bindPort);
     } catch (_) {
       await _releaseLock();
       rethrow;

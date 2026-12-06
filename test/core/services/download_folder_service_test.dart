@@ -134,6 +134,36 @@ void main() {
     expect(args['mimeType'], 'application/pdf');
   });
 
+  test('publishes to MediaStore when no folder is chosen', () async {
+    MethodCall? seen;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          seen = call;
+          return {
+            'uri': 'content://media/external/downloads/42',
+            'name': 'report (1).pdf',
+          };
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    final published = await DownloadFolderService().publishToMediaStore(
+      sourcePath: '/cache/report.pdf',
+      fileName: 'report.pdf',
+      mimeType: 'application/pdf',
+    );
+
+    expect(published?.uri, 'content://media/external/downloads/42');
+    expect(published?.name, 'report (1).pdf');
+    expect(seen?.method, 'publishToMediaStore');
+    final args = seen!.arguments as Map<Object?, Object?>;
+    expect(args['sourcePath'], '/cache/report.pdf');
+    expect(args['fileName'], 'report.pdf');
+    expect(args['mimeType'], 'application/pdf');
+  });
+
   test('a download without a chosen folder is not published', () async {
     var calls = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

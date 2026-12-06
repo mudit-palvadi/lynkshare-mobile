@@ -1,16 +1,22 @@
 package app.xynix.lynk
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Environment
 import android.os.StatFs
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.system.Os
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -60,6 +66,12 @@ class MainActivity : FlutterActivity() {
                     )
                     "publishNamed" -> publishNamed(
                         treeUri = call.argument<String>("treeUri"),
+                        sourcePath = call.argument<String>("sourcePath"),
+                        fileName = call.argument<String>("fileName"),
+                        mimeType = call.argument<String>("mimeType"),
+                        result = result,
+                    )
+                    "publishToMediaStore" -> publishToMediaStore(
                         sourcePath = call.argument<String>("sourcePath"),
                         fileName = call.argument<String>("fileName"),
                         mimeType = call.argument<String>("mimeType"),
@@ -457,6 +469,106 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * Publishes into the public media collections when no download folder was
+     * chosen, so received files are visible to Files/gallery and other apps.
+     * Android 10+ needs no storage permission for app-created media.
+     */
+    private fun publishToMediaStore(
+        sourcePath: String?,
+        fileName: String?,
+        mimeType: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (sourcePath == null || fileName == null) {
+            result.error("bad_args", "sourcePath and fileName are required", null)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            // MediaStore.Downloads does not exist before Android 10. The Dart
+            // side falls back to app storage and the FileProvider opener.
+            result.success(null)
+            return
+        }
+        try {
+            val mime =
+                mimeTypeForName(fileName)
+                    ?: mimeType?.takeIf { it.isNotBlank() }
+                    ?: "application/octet-stream"
+            val (collection, relativePath) = mediaDestination(mime)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri =
+                contentResolver.insert(collection, values)
+                    ?: throw IllegalStateException("MediaStore refused the file")
+            try {
+                contentResolver.openOutputStream(uri, "w").use { output ->
+                    if (output == null) throw IllegalStateException("MediaStore is not writable")
+                    File(sourcePath).inputStream().use { input -> input.copyTo(output) }
+                }
+                val done = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                contentResolver.update(uri, done, null, null)
+            } catch (e: Exception) {
+                contentResolver.delete(uri, null, null)
+                throw e
+            }
+            result.success(
+                mapOf(
+                    "uri" to uri.toString(),
+                    "name" to (displayName(uri) ?: fileName),
+                ),
+            )
+        } catch (e: Exception) {
+            result.error("publish_failed", e.message, null)
+        }
+    }
+
+    private fun mediaDestination(mime: String): Pair<Uri, String> {
+        return when {
+            mime.startsWith("video/") ->
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to
+                    "${Environment.DIRECTORY_MOVIES}/LynkShare"
+            mime.startsWith("image/") ->
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to
+                    "${Environment.DIRECTORY_PICTURES}/LynkShare"
+            mime.startsWith("audio/") ->
+                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to
+                    "${Environment.DIRECTORY_MUSIC}/LynkShare"
+            else ->
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to
+                    "${Environment.DIRECTORY_DOWNLOADS}/LynkShare"
+        }
+    }
+
+    private fun displayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun mimeTypeForName(name: String): String? {
+        val dot = name.lastIndexOf('.')
+        if (dot < 0 || dot == name.length - 1) return null
+        return MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(name.substring(dot + 1).lowercase())
+    }
+
     private fun copyToTree(
         treeUri: String,
         sourcePath: String,
@@ -564,9 +676,28 @@ class MainActivity : FlutterActivity() {
         }
         try {
             val parsed = Uri.parse(uri)
+            val viewUri: Uri
+            val mime: String
+            if (parsed.scheme == "file") {
+                val path = parsed.path ?: throw IllegalArgumentException("Bad file URI")
+                val file = File(path)
+                viewUri = FileProvider.getUriForFile(
+                    this,
+                    "$packageName.fileprovider",
+                    file,
+                )
+                mime = mimeTypeForName(file.name) ?: "*/*"
+            } else {
+                viewUri = parsed
+                mime =
+                    contentResolver.getType(parsed)
+                        ?: mimeTypeForName(parsed.lastPathSegment ?: "")
+                        ?: "*/*"
+            }
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(parsed, contentResolver.getType(parsed) ?: "*/*")
+                setDataAndType(viewUri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newRawUri(null, viewUri)
             }
             startActivity(intent)
             result.success(true)

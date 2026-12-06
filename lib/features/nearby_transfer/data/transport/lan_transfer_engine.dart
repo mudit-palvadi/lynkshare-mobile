@@ -528,6 +528,7 @@ class LanReceiverEngine {
         final result = await publisher.publish(
           sourcePath: store.partFile(offer.transferId, fileMeta.id).path,
           fileName: fileMeta.name,
+          mimeType: fileMeta.mime,
         );
         final part = store.partFile(offer.transferId, fileMeta.id);
         if (await part.exists()) await part.delete();

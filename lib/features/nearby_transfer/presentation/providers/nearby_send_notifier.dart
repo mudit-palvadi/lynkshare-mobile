@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/services/transfer_ad_gate.dart';
@@ -183,6 +183,8 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   PreparedLanTransfer? _prepared;
   int _autoResumeAttempts = 0;
   final LanTransferRate _rate = LanTransferRate();
+  Timer? _scanTimer;
+  bool _quietScanning = false;
   bool _cancelled = false;
   bool _codeRejected = false;
 
@@ -245,21 +247,64 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       await _ensureDiscovery();
       // UDP and mDNS are independent discovery paths; one being blocked by
       // the network must not discard peers found by the other.
+      var udpScanned = true;
+      var mdnsScanned = true;
+      try {
+        await _discovery!.scan();
+      } catch (e) {
+        udpScanned = false;
+        debugPrint('LAN discovery: UDP scan failed: $e');
+      }
+      try {
+        await _mdns!.scan();
+      } catch (e) {
+        mdnsScanned = false;
+        debugPrint('LAN discovery: mDNS scan failed: $e');
+      }
+      if (_cancelled) return;
+      if (state.phase == NearbySendPhase.scanning) {
+        state = state.copyWith(
+          phase: NearbySendPhase.picked,
+          errorMessage: !udpScanned && !mdnsScanned && state.peers.isEmpty
+              ? 'Could not scan this Wi-Fi. Enter the address manually.'
+              : null,
+        );
+      }
+      _startScanTimer();
+    } catch (e) {
+      state = state.copyWith(
+        phase: NearbySendPhase.failed,
+        errorMessage: _message(e),
+      );
+    }
+  }
+
+  void _startScanTimer() {
+    _scanTimer ??= Timer.periodic(const Duration(seconds: 6), (_) {
+      if (_cancelled) return;
+      final phase = state.phase;
+      if (phase != NearbySendPhase.picked &&
+          phase != NearbySendPhase.scanning) {
+        return;
+      }
+      // Stop sweeping once a peer is visible; the user can tap Scan again.
+      if (state.peers.isNotEmpty) return;
+      unawaited(_quietScan());
+    });
+  }
+
+  Future<void> _quietScan() async {
+    if (_quietScanning || _cancelled || _discovery == null) return;
+    _quietScanning = true;
+    try {
       try {
         await _discovery!.scan();
       } catch (_) {}
       try {
         await _mdns!.scan();
       } catch (_) {}
-      if (_cancelled) return;
-      if (state.phase == NearbySendPhase.scanning) {
-        state = state.copyWith(phase: NearbySendPhase.picked);
-      }
-    } catch (e) {
-      state = state.copyWith(
-        phase: NearbySendPhase.failed,
-        errorMessage: _message(e),
-      );
+    } finally {
+      _quietScanning = false;
     }
   }
 
@@ -734,7 +779,11 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       deviceId: identity.id,
       deviceName: deviceName,
       dataPort: 1,
+      // Bind an ephemeral port: the receiver may already hold 53317 while the
+      // app-level presence is on, and two sockets cannot share the datagrams.
+      bindPort: 0,
       platform: platform,
+      knownPeers: ref.read(lanKnownPeerStoreProvider),
     );
     _discovery = discovery;
     _discoverySub = discovery.changes.listen((peers) {
@@ -788,6 +837,8 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   }
 
   Future<void> _stopDiscovery() async {
+    _scanTimer?.cancel();
+    _scanTimer = null;
     await _discoverySub?.cancel();
     _discoverySub = null;
     await _mdnsSub?.cancel();

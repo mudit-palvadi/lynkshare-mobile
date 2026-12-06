@@ -1,9 +1,11 @@
+import 'package:client/core/services/download_folder_service.dart';
 import 'package:client/core/theme/app_theme.dart';
 import 'package:client/features/nearby_transfer/data/storage/lan_file_publisher.dart';
 import 'package:client/features/nearby_transfer/presentation/pages/nearby_receive_screen.dart';
 import 'package:client/features/nearby_transfer/presentation/providers/nearby_receive_notifier.dart';
 import 'package:client/features/onboarding/presentation/providers/onboarding_provider.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -167,13 +169,58 @@ void main() {
     );
 
     expect(find.text('Transfer completed successfully'), findsOneWidget);
-    expect(find.text('All files were received and verified.'), findsOneWidget);
+    expect(
+      find.textContaining('All files were received and verified.'),
+      findsOneWidget,
+    );
     expect(find.text('note.txt'), findsOneWidget);
     expect(find.text('Trust Pixel 8?'), findsOneWidget);
 
     await tester.tap(find.text('Trust this device'));
     await tester.pump();
     expect(notifier.trustRequested, isTrue);
+  });
+
+  testWidgets('opens a received file from the completion list', (tester) async {
+    const channel = MethodChannel(DownloadFolderService.channelName);
+    MethodCall? seen;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          seen = call;
+          if (call.method == 'open') return false;
+          return null;
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    await pumpScreen(
+      tester,
+      const NearbyReceiveState(
+        phase: NearbyReceivePhase.completed,
+        published: [
+          LanPublishedFile(
+            uri: 'file:///received/note.txt',
+            savedName: 'note.txt',
+          ),
+        ],
+      ),
+    );
+
+    final tile = find.ancestor(
+      of: find.text('note.txt'),
+      matching: find.byType(ListTile),
+    );
+    expect(tile, findsOneWidget);
+    await tester.runAsync(() async {
+      tester.widget<ListTile>(tile).onTap!();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await tester.pumpAndSettle();
+
+    expect(seen?.method, 'open');
+    expect(find.text('No app could open this file.'), findsOneWidget);
   });
 
   testWidgets('can always accept from the sender', (tester) async {

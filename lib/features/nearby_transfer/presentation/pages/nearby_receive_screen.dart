@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/services/download_folder_service.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/file_size_formatter.dart';
+import '../../data/storage/lan_file_publisher.dart';
 import '../providers/nearby_receive_notifier.dart';
 import '../widgets/transfer_progress_details.dart';
 import '../widgets/trust_peer_card.dart';
@@ -392,7 +394,7 @@ class _Completed extends ConsumerWidget {
         ),
         const SizedBox(height: 8),
         const Text(
-          'All files were received and verified.',
+          'All files were received and verified. Tap one to open it.',
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 20),
@@ -400,6 +402,8 @@ class _Completed extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.check_rounded),
             title: Text(file.savedName),
+            trailing: const Icon(Icons.open_in_new_rounded),
+            onTap: () => _openReceived(context, file),
           ),
         if (state.peerId != null && state.peerName != null) ...[
           const SizedBox(height: 8),
@@ -422,6 +426,20 @@ class _Completed extends ConsumerWidget {
           child: const Text('Done'),
         ),
       ],
+    );
+  }
+}
+
+Future<void> _openReceived(BuildContext context, LanPublishedFile file) async {
+  var opened = false;
+  try {
+    opened = await DownloadFolderService().open(file.uri);
+  } catch (_) {
+    opened = false;
+  }
+  if (!opened && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('No app could open this file.')),
     );
   }
 }
