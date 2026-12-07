@@ -307,13 +307,23 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         return;
       }
       _server = server;
-      _tcpDiscovery = await LanTcpDiscoveryServer.start(
-        deviceId: identity.id,
-        deviceName: deviceName,
-        dataPort: server.port,
-      );
+      // Accept immediately. Discovery/mDNS can stall on Android's port 5353;
+      // the device can already be listed by the TCP discovery server while
+      // this loop is what turns the sender's connection into a code.
+      unawaited(_acceptLoop(store));
+      try {
+        _tcpDiscovery = await LanTcpDiscoveryServer.start(
+          deviceId: identity.id,
+          deviceName: deviceName,
+          dataPort: server.port,
+        ).timeout(const Duration(seconds: 2));
+      } catch (e) {
+        debugPrint('LAN discovery: TCP discovery server failed: $e');
+      }
       if (_cancelled) return;
-      final addresses = await ref.read(lanLocalAddressesProvider.future);
+      final addresses = await ref
+          .read(lanLocalAddressesProvider.future)
+          .timeout(const Duration(seconds: 3), onTimeout: () => const []);
       if (_cancelled) return;
       final connectionAddress = addresses.isEmpty
           ? null
@@ -332,7 +342,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       _discovery = discovery;
       var udpAdvertised = true;
       try {
-        await discovery.startAdvertising();
+        await discovery.startAdvertising().timeout(const Duration(seconds: 3));
       } catch (e) {
         udpAdvertised = false;
         debugPrint('LAN discovery: UDP advertising failed: $e');
@@ -348,25 +358,33 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       _mdns = mdns;
       var mdnsAdvertised = true;
       try {
-        await mdns.startAdvertising();
+        await mdns.startAdvertising().timeout(const Duration(seconds: 3));
       } catch (e) {
         mdnsAdvertised = false;
         debugPrint('LAN discovery: mDNS advertising failed: $e');
       }
       if (_cancelled) return;
-      state = NearbyReceiveState(
-        phase: NearbyReceivePhase.waiting,
-        deviceName: deviceName,
-        connectionAddress: connectionAddress,
-        errorMessage:
-            notice ??
-            (udpAdvertised || mdnsAdvertised
-                ? null
-                : 'Automatic discovery is blocked on this Wi-Fi. Enter the '
-                      'address below on the sender.'),
-      );
+      if (state.phase == NearbyReceivePhase.starting) {
+        state = NearbyReceiveState(
+          phase: NearbyReceivePhase.waiting,
+          deviceName: deviceName,
+          connectionAddress: connectionAddress,
+          errorMessage:
+              notice ??
+              (udpAdvertised || mdnsAdvertised
+                  ? null
+                  : 'Automatic discovery is blocked on this Wi-Fi. Enter the '
+                        'address below on the sender.'),
+        );
+      } else {
+        // A sender can connect while discovery is still starting. Do not
+        // overwrite the pairing code or offer it has produced.
+        state = state.copyWith(
+          deviceName: deviceName,
+          connectionAddress: connectionAddress,
+        );
+      }
       _startAddressRefresh();
-      unawaited(_acceptLoop(store));
     } catch (e) {
       if (!_cancelled) {
         state = NearbyReceiveState(
