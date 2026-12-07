@@ -31,6 +31,7 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
   bool _dialogOpen = false;
   bool _dialogScheduled = false;
   bool _restartingCompleted = false;
+  int _requestRetries = 0;
 
   bool get _onReceiveScreen =>
       widget.router.routerDelegate.currentConfiguration.uri.path ==
@@ -41,7 +42,10 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.router.routerDelegate.addListener(_onRouteChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _sync();
+      if (mounted) _maybeShowRequest(ref.read(nearbyReceiveProvider));
+    });
   }
 
   @override
@@ -62,7 +66,13 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
 
   void _onRouteChanged() {
     if (!mounted || _onReceiveScreen) return;
-    if (ref.read(nearbyReceiveProvider).phase == NearbyReceivePhase.completed) {
+    final state = ref.read(nearbyReceiveProvider);
+    if (state.phase == NearbyReceivePhase.pairing ||
+        state.phase == NearbyReceivePhase.offer) {
+      _maybeShowRequest(state);
+      return;
+    }
+    if (state.phase == NearbyReceivePhase.completed) {
       _restartAfterCompleted();
     }
   }
@@ -132,10 +142,17 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
     if (!mounted || _dialogOpen || _dialogScheduled) return;
     if (state.phase != NearbyReceivePhase.pairing &&
         state.phase != NearbyReceivePhase.offer) {
+      _requestRetries = 0;
       return;
     }
-    if (_onReceiveScreen) return;
-    if (rootNavigatorKey.currentContext == null) return;
+    if (_onReceiveScreen) {
+      _requestRetries = 0;
+      return;
+    }
+    if (rootNavigatorKey.currentContext == null) {
+      _retryRequest();
+      return;
+    }
     _dialogScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _dialogScheduled = false;
@@ -147,13 +164,29 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
       }
       if (_onReceiveScreen) return;
       final context = rootNavigatorKey.currentContext;
-      if (context == null) return;
+      if (context == null) {
+        _retryRequest();
+        return;
+      }
+      _requestRetries = 0;
       _dialogOpen = true;
       showDialog<void>(
         context: context,
         barrierDismissible: false,
         builder: (_) => NearbyRequestDialog(router: widget.router),
       ).whenComplete(() => _dialogOpen = false);
+    });
+  }
+
+  void _retryRequest() {
+    if (_requestRetries >= 20) {
+      _requestRetries = 0;
+      return;
+    }
+    _requestRetries++;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _maybeShowRequest(ref.read(nearbyReceiveProvider));
     });
   }
 

@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/services/transfer_ad_gate.dart';
 import '../../data/crypto/lan_crypto.dart';
+import '../../data/discovery/lan_device_name.dart';
 import '../../data/discovery/lan_discovery.dart';
 import '../../data/discovery/lan_discovery_service.dart';
 import '../../data/discovery/lan_manual_address.dart';
@@ -171,6 +172,7 @@ class NearbySendState extends Equatable {
 
 class NearbySendNotifier extends Notifier<NearbySendState> {
   LanIdentity? _identity;
+  String? _friendlyName;
   List<LanSafFileSource> _sources = const [];
   LanDiscoveryService? _discovery;
   LanMdnsService? _mdns;
@@ -485,7 +487,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
         host: peer.address,
         port: peer.port,
         identity: identity,
-        deviceName: _deviceName(identity),
+        deviceName: await _deviceName(identity),
         mode: pairingMode,
         pinnedReceiverIdentityKey: trustedKey,
         confirmCode: pairingMode == LanPairingMode.code ? _confirmCode : null,
@@ -509,7 +511,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
         host: peer.address,
         port: peer.port,
         identity: identity,
-        deviceName: _deviceName(identity),
+        deviceName: await _deviceName(identity),
         mode: LanPairingMode.code,
         confirmCode: _confirmCode,
       );
@@ -726,6 +728,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
   /// Drops the cached identity after the receiver resets it in Settings.
   Future<void> resetIdentity() async {
     _identity = null;
+    _friendlyName = null;
     await _stopDiscovery();
     if (_sources.isNotEmpty && !_cancelled) {
       await startScan();
@@ -804,7 +807,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     if (_discovery != null) return;
     final identity = await _ensureIdentity();
     final platform = ref.read(lanPlatformProvider);
-    final deviceName = _deviceName(identity);
+    final deviceName = await _deviceName(identity);
     final discovery = LanDiscoveryService(
       // The same socket the app-open receiver advertises on. Binding a second
       // ephemeral socket made the sender miss every 53317 announce.
@@ -910,8 +913,16 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
     }
   }
 
-  String _deviceName(LanIdentity identity) =>
-      'LynkShare ${identity.id.substring(0, 4)}';
+  Future<String> _deviceName(LanIdentity identity) async {
+    final cached = _friendlyName;
+    if (cached != null) return cached;
+    final name = LanDeviceName.resolve(
+      await ref.read(lanPlatformProvider).deviceName(),
+      identity.id,
+    );
+    _friendlyName = name;
+    return name;
+  }
 
   String _message(Object error) {
     if (error is LanProtocolException) return error.message;

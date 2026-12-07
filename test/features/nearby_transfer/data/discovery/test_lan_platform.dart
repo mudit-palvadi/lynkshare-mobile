@@ -8,6 +8,7 @@ class FakeLanPlatform implements LanPlatform {
   int acquireCalls = 0;
   int releaseCalls = 0;
   bool? keepScreenOn;
+  String? systemDeviceName;
 
   @override
   Future<bool> ensureLocalNetworkPermission() async {
@@ -29,4 +30,7 @@ class FakeLanPlatform implements LanPlatform {
   Future<void> setKeepScreenOn(bool on) async {
     keepScreenOn = on;
   }
+
+  @override
+  Future<String?> deviceName() async => systemDeviceName;
 }

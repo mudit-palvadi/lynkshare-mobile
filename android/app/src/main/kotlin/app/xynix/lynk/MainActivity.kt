@@ -14,6 +14,7 @@ import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.system.Os
 import android.view.WindowManager
 import android.webkit.MimeTypeMap
@@ -98,6 +99,7 @@ class MainActivity : FlutterActivity() {
                     "releaseMulticastLock" -> releaseMulticastLock(result)
                     "setKeepScreenOn" ->
                         setKeepScreenOn(call.argument<Boolean>("on") ?: false, result)
+                    "deviceName" -> deviceName(result)
                     "pickFiles" -> pickFiles(result)
                     "readAt" -> readAt(
                         uri = call.argument<String>("uri"),
@@ -197,6 +199,16 @@ class MainActivity : FlutterActivity() {
             }
             result.success(null)
         }
+    }
+
+    private fun deviceName(result: MethodChannel.Result) {
+        val configured =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+                Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+            } else {
+                null
+            }
+        result.success(configured?.takeIf { it.isNotBlank() } ?: Build.MODEL)
     }
 
     private fun pickFiles(result: MethodChannel.Result) {

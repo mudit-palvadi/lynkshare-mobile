@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/services/download_folder_service.dart';
+import '../../data/discovery/lan_device_name.dart';
 import '../../data/discovery/lan_discovery_service.dart';
 import '../../data/discovery/lan_known_peer_store.dart';
 import '../../data/discovery/lan_local_addresses.dart';
@@ -275,7 +276,11 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       if (_cancelled) return;
       await root.create(recursive: true);
       final store = LanCheckpointStore(root: root);
-      final deviceName = 'LynkShare ${identity.id.substring(0, 4)}';
+      final platform = ref.read(lanPlatformProvider);
+      final deviceName = LanDeviceName.resolve(
+        await platform.deviceName(),
+        identity.id,
+      );
       final server = await LanReceiverServer.start(
         identity: identity,
         deviceName: deviceName,
@@ -316,7 +321,6 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
                 .take(3)
                 .map((address) => '$address:${server.port}')
                 .join('\n');
-      final platform = ref.read(lanPlatformProvider);
       final discovery = LanDiscoveryService(
         transport: ref.read(lanDiscoveryTransportProvider),
         deviceId: identity.id,
