@@ -13,6 +13,9 @@ abstract class LanPlatform {
 
   /// Keeps the screen awake while the receiver is waiting for a sender.
   Future<void> setKeepScreenOn(bool on);
+
+  /// The Android device name, or the model when no name is configured.
+  Future<String?> deviceName();
 }
 
 class LanPlatformService implements LanPlatform {
@@ -62,6 +65,15 @@ class LanPlatformService implements LanPlatform {
       // Tests, desktop and older Android builds do not have the channel.
     }
   }
+
+  @override
+  Future<String?> deviceName() async {
+    try {
+      return await _channel.invokeMethod<String>('deviceName');
+    } on MissingPluginException {
+      return null;
+    }
+  }
 }
 
 class NoopLanPlatform implements LanPlatform {
@@ -78,4 +90,7 @@ class NoopLanPlatform implements LanPlatform {
 
   @override
   Future<void> setKeepScreenOn(bool on) async {}
+
+  @override
+  Future<String?> deviceName() async => null;
 }
