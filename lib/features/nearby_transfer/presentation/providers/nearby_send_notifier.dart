@@ -13,6 +13,7 @@ import '../../data/discovery/lan_discovery_service.dart';
 import '../../data/discovery/lan_manual_address.dart';
 import '../../data/discovery/lan_mdns.dart';
 import '../../data/discovery/lan_mdns_service.dart';
+import '../../data/discovery/lan_tcp_discovery.dart';
 import '../../data/protocol/lan_messages.dart';
 import '../../data/protocol/lan_protocol.dart';
 import '../../data/storage/lan_file_source.dart';
@@ -262,6 +263,8 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
         debugPrint('LAN discovery: mDNS scan failed: $e');
       }
       if (_cancelled) return;
+      if (state.peers.isEmpty) await _probeTcpDiscovery();
+      if (_cancelled) return;
       if (state.phase == NearbySendPhase.scanning) {
         state = state.copyWith(
           phase: NearbySendPhase.picked,
@@ -275,6 +278,24 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       state = state.copyWith(
         phase: NearbySendPhase.failed,
         errorMessage: _message(e),
+      );
+    }
+  }
+
+  Future<void> _probeTcpDiscovery() async {
+    if (!Platform.isAndroid || _cancelled) return;
+    final locals = await ref.read(lanLocalAddressesProvider.future);
+    if (locals.isEmpty || _cancelled) return;
+    final peers = await LanTcpDiscoveryProbe().probe(localAddresses: locals);
+    if (_cancelled) return;
+    for (final peer in peers) {
+      _upsertPeer(
+        NearbyPeer(
+          id: peer.id,
+          name: peer.name,
+          address: peer.address,
+          port: peer.port,
+        ),
       );
     }
   }
@@ -303,6 +324,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       try {
         await _mdns!.scan();
       } catch (_) {}
+      if (state.peers.isEmpty) await _probeTcpDiscovery();
     } finally {
       _quietScanning = false;
     }
