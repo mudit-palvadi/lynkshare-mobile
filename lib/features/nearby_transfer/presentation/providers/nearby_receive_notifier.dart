@@ -12,6 +12,7 @@ import '../../data/discovery/lan_known_peer_store.dart';
 import '../../data/discovery/lan_local_addresses.dart';
 import '../../data/discovery/lan_mdns_service.dart';
 import '../../data/discovery/lan_platform_service.dart';
+import '../../data/discovery/lan_tcp_discovery.dart';
 import '../../data/protocol/lan_manifest.dart';
 import '../../data/protocol/lan_protocol.dart';
 import '../../data/storage/lan_checkpoint.dart';
@@ -240,6 +241,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   LanDiscoveryService? _discovery;
   LanMdnsService? _mdns;
   LanSecureChannel? _channel;
+  LanTcpDiscoveryServer? _tcpDiscovery;
   LanTransferForegroundService? _foreground;
   Completer<bool>? _offerDecision;
   Uint8List? _peerKey;
@@ -300,6 +302,12 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         return;
       }
       _server = server;
+      _tcpDiscovery = await LanTcpDiscoveryServer.start(
+        deviceId: identity.id,
+        deviceName: deviceName,
+        dataPort: server.port,
+      );
+      if (_cancelled) return;
       final addresses = await ref.read(lanLocalAddressesProvider.future);
       if (_cancelled) return;
       final connectionAddress = addresses.isEmpty
@@ -680,6 +688,8 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   }
 
   Future<void> _stopAdvertising() async {
+    await _tcpDiscovery?.close();
+    _tcpDiscovery = null;
     await _discovery?.stop();
     _discovery = null;
     await _mdns?.stop();
