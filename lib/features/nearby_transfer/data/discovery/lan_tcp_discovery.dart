@@ -33,7 +33,8 @@ class LanTcpDiscoveryServer {
     this.dataPort,
   );
 
-  static const int port = 53317;
+  // 53317 is LocalSend's TCP port; 53318 is the receiver data port.
+  static const int port = 53319;
   static const String request = 'LYNKDISC1';
 
   final ServerSocket _server;
