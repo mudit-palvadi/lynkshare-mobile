@@ -154,6 +154,9 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
       return;
     }
     _dialogScheduled = true;
+    // Make sure a frame runs even if nothing else scheduled one, so the
+    // post-frame callback opens the dialog without waiting for user input.
+    WidgetsBinding.instance.scheduleFrame();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _dialogScheduled = false;
       if (!mounted || _dialogOpen) return;
@@ -184,6 +187,7 @@ class _NearbyPresenceHostState extends ConsumerState<NearbyPresenceHost>
       return;
     }
     _requestRetries++;
+    WidgetsBinding.instance.scheduleFrame();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _maybeShowRequest(ref.read(nearbyReceiveProvider));

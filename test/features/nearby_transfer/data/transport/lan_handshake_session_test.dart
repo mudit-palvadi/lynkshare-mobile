@@ -59,6 +59,41 @@ void main() {
       await server.close();
     });
 
+    test('a message sent before the inbox listens is buffered', () async {
+      final sender = await identity(1);
+      final receiver = await identity(2);
+      final server = await LanReceiverServer.start(
+        identity: receiver,
+        deviceName: 'Receiver',
+        code: '123456',
+      );
+      final accept = server.accept();
+      final connect = LanSenderConnector.connect(
+        host: InternetAddress.loopbackIPv4.address,
+        port: server.port,
+        identity: sender,
+        deviceName: 'Sender',
+        mode: LanPairingMode.code,
+        code: '123456',
+      );
+      final responder = await accept;
+      final initiator = await connect;
+
+      // Send before the engine creates its LanMessageInbox. The secure channel
+      // must buffer the decrypted message instead of dropping it.
+      await initiator.send(const LanPing(nonce: 11));
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      final received = await responder.messages.first.timeout(
+        const Duration(seconds: 2),
+      );
+      expect(received, isA<LanPing>());
+      expect((received as LanPing).nonce, 11);
+
+      await initiator.close();
+      await responder.close();
+      await server.close();
+    });
+
     test('a wrong code fails both sides', () async {
       final sender = await identity(1);
       final receiver = await identity(2);

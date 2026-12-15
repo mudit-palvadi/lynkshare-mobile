@@ -251,7 +251,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   bool _cancelled = false;
   bool _started = false;
   bool _declinedOffer = false;
-  bool _restartAfterCancel = false;
+  int _sessionId = 0;
 
   @override
   NearbyReceiveState build() {
@@ -265,22 +265,25 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   Future<void> start({String? notice}) async {
     if (_started) return;
     _started = true;
+    final session = ++_sessionId;
     _cancelled = false;
+    bool stale() => session != _sessionId || _cancelled;
     _declinedOffer = false;
-    _restartAfterCancel = false;
     _peerKey = null;
     state = const NearbyReceiveState(phase: NearbyReceivePhase.starting);
     try {
       final identity = await ref.read(lanIdentityStoreProvider).loadOrCreate();
       final root = await ref.read(lanCheckpointRootProvider.future);
-      if (_cancelled) return;
+      if (stale()) return;
       await root.create(recursive: true);
+      if (stale()) return;
       final store = LanCheckpointStore(root: root);
       final platform = ref.read(lanPlatformProvider);
       final deviceName = LanDeviceName.resolve(
         await platform.deviceName(),
         identity.id,
       );
+      if (stale()) return;
       final server = await LanReceiverServer.start(
         identity: identity,
         deviceName: deviceName,
@@ -295,6 +298,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
           }
         },
         onVerificationCode: (code, sender) {
+          if (stale()) return;
           state = state.copyWith(
             phase: NearbyReceivePhase.pairing,
             pairingCode: code,
@@ -302,7 +306,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
           );
         },
       );
-      if (_cancelled) {
+      if (stale()) {
         await server.close();
         return;
       }
@@ -310,9 +314,10 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       // Accept immediately. Discovery/mDNS can stall on Android's port 5353;
       // the device can already be listed by the TCP discovery server while
       // this loop is what turns the sender's connection into a code.
-      unawaited(_acceptLoop(store));
+      unawaited(_acceptLoop(store, session));
+      LanTcpDiscoveryServer? tcpDiscovery;
       try {
-        _tcpDiscovery = await LanTcpDiscoveryServer.start(
+        tcpDiscovery = await LanTcpDiscoveryServer.start(
           deviceId: identity.id,
           deviceName: deviceName,
           dataPort: server.port,
@@ -320,11 +325,15 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
       } catch (e) {
         debugPrint('LAN discovery: TCP discovery server failed: $e');
       }
-      if (_cancelled) return;
+      if (stale()) {
+        await tcpDiscovery?.close();
+        return;
+      }
+      _tcpDiscovery = tcpDiscovery;
       final addresses = await ref
           .read(lanLocalAddressesProvider.future)
           .timeout(const Duration(seconds: 3), onTimeout: () => const []);
-      if (_cancelled) return;
+      if (stale()) return;
       final connectionAddress = addresses.isEmpty
           ? null
           : addresses
@@ -339,6 +348,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         platform: platform,
         knownPeers: ref.read(lanKnownPeerStoreProvider),
       );
+      if (stale()) return;
       _discovery = discovery;
       var udpAdvertised = true;
       try {
@@ -347,7 +357,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         udpAdvertised = false;
         debugPrint('LAN discovery: UDP advertising failed: $e');
       }
-      if (_cancelled) return;
+      if (stale()) return;
       final mdns = LanMdnsService(
         transport: UdpLanMdnsTransport(),
         deviceId: identity.id,
@@ -355,6 +365,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         dataPort: server.port,
         platform: platform,
       );
+      if (stale()) return;
       _mdns = mdns;
       var mdnsAdvertised = true;
       try {
@@ -363,7 +374,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         mdnsAdvertised = false;
         debugPrint('LAN discovery: mDNS advertising failed: $e');
       }
-      if (_cancelled) return;
+      if (stale()) return;
       if (state.phase == NearbyReceivePhase.starting) {
         state = NearbyReceiveState(
           phase: NearbyReceivePhase.waiting,
@@ -384,24 +395,30 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
           connectionAddress: connectionAddress,
         );
       }
-      _startAddressRefresh();
+      _startAddressRefresh(session);
     } catch (e) {
-      if (!_cancelled) {
+      if (!stale()) {
+        debugPrint('LAN receiver: start failed: $e');
         state = NearbyReceiveState(
           phase: NearbyReceivePhase.failed,
           errorMessage: _message(e),
         );
       }
-      await _shutdown();
+      if (session == _sessionId) await _shutdown();
     }
   }
 
-  void acceptOffer() {
-    if (_offerDecision == null) return;
+  bool acceptOffer() {
+    final offer = state.offer;
+    if (_offerDecision == null ||
+        state.phase != NearbyReceivePhase.offer ||
+        offer == null) {
+      return false;
+    }
     _offerDecision!.complete(true);
     _offerDecision = null;
-    final offer = state.offer;
-    if (offer != null) _beginReceiving(offer);
+    _beginReceiving(offer);
+    return true;
   }
 
   void _beginReceiving(LanOffer offer) {
@@ -431,6 +448,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   }
 
   void declineOffer() {
+    if (_offerDecision == null) return;
     _declinedOffer = true;
     _offerDecision?.complete(false);
     _offerDecision = null;
@@ -438,21 +456,27 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
 
   /// Rejects the current request but keeps the receiver visible.
   Future<void> cancelRequest() async {
-    _restartAfterCancel = true;
     _cancelled = true;
-    _offerDecision?.complete(false);
+    _declinedOffer = false;
+    final decision = _offerDecision;
     _offerDecision = null;
+    if (decision != null && !decision.isCompleted) decision.complete(false);
     await _shutdown();
+    if (_started) return;
     state = const NearbyReceiveState();
+    if (ref.read(nearbyVisibilityProvider)) {
+      await start();
+    }
   }
 
   Future<void> cancel() async {
-    _restartAfterCancel = false;
     _declinedOffer = false;
     _cancelled = true;
-    _offerDecision?.complete(false);
+    final decision = _offerDecision;
     _offerDecision = null;
+    if (decision != null && !decision.isCompleted) decision.complete(false);
     await _shutdown();
+    if (_started) return;
     state = const NearbyReceiveState();
   }
 
@@ -461,24 +485,29 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     if (ref.read(nearbyVisibilityProvider)) await start();
   }
 
-  void _startAddressRefresh() {
+  void _startAddressRefresh(int session) {
     _addressTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
-      if (_cancelled || _server == null) return;
+      if (session != _sessionId || _cancelled || _server == null) return;
       final phase = state.phase;
       if (phase != NearbyReceivePhase.waiting &&
           phase != NearbyReceivePhase.pairing &&
           phase != NearbyReceivePhase.offer) {
         return;
       }
-      unawaited(_refreshAddress());
+      unawaited(_refreshAddress(session));
     });
   }
 
-  Future<void> _refreshAddress() async {
+  Future<void> _refreshAddress(int session) async {
     final server = _server;
-    if (server == null) return;
+    if (server == null || session != _sessionId) return;
     final addresses = await ref.read(lanLocalAddressesProvider.future);
-    if (addresses.isEmpty || _cancelled || _server == null) return;
+    if (addresses.isEmpty ||
+        session != _sessionId ||
+        _cancelled ||
+        _server == null) {
+      return;
+    }
     final address = addresses
         .take(3)
         .map((item) => '$item:${server.port}')
@@ -490,19 +519,23 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
     unawaited(_mdns?.reannounce());
   }
 
-  Future<void> _acceptLoop(LanCheckpointStore store) async {
+  Future<void> _acceptLoop(LanCheckpointStore store, int session) async {
+    bool stale() => session != _sessionId;
     final LanTransferForegroundService foreground =
         _foreground ?? ref.read(lanForegroundServiceProvider);
     _foreground = foreground;
     var restart = false;
     String? restartNotice;
     try {
-      while (!_cancelled) {
+      while (!_cancelled && !stale()) {
+        final server = _server;
+        if (server == null) return;
         final LanSecureChannel channel;
         try {
-          channel = await _server!.accept();
-        } on LanProtocolException {
-          if (_cancelled) return;
+          channel = await server.accept();
+        } on LanProtocolException catch (e) {
+          if (_cancelled || stale()) return;
+          debugPrint('LAN receiver: handshake failed: $e');
           // A failed handshake (unknown trusted sender, wrong code, stray
           // probe) must not kill the receiver. Keep the same port and let a
           // sender retry or fall back to the matching code.
@@ -512,6 +545,10 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
             connectionAddress: state.connectionAddress,
           );
           continue;
+        }
+        if (stale()) {
+          await channel.close();
+          return;
         }
         _channel = channel;
         _peerKey = channel.peerKey;
@@ -531,12 +568,14 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         );
         final result = await receiver.run(
           onOffer: (offer) async {
+            if (stale()) return false;
             // The engine is already subscribed to the channel, so stopping
             // discovery here cannot drop the OFFER. Advertising a paired
             // receiver would invite senders to a closed data listener.
             await _stopAdvertising();
+            if (stale()) return false;
             final auto = await _autoAccept(peerId, channel.peerKey);
-            if (_cancelled) return false;
+            if (stale()) return false;
             if (auto) {
               state = state.copyWith(
                 phase: NearbyReceivePhase.transferring,
@@ -547,17 +586,45 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
               _beginReceiving(offer);
               return true;
             }
-            _offerDecision = Completer<bool>();
+            final decision = Completer<bool>();
+            _offerDecision = decision;
             state = state.copyWith(
               phase: NearbyReceivePhase.offer,
               offer: offer,
               peerId: peerId,
               peerName: channel.peerName,
             );
-            return _offerDecision!.future;
+            try {
+              final accepted = await Future.any<bool>([
+                decision.future,
+                channel.closed.then((_) => false),
+              ]).timeout(LanLimits.offerReviewTimeout);
+              if (stale()) return false;
+              if (_offerDecision == decision) _offerDecision = null;
+              if (accepted) return true;
+              if (_declinedOffer) return false;
+              // The sender timed out or disconnected while the dialog was
+              // open. Abort instead of accepting on a dead channel.
+              throw LanProtocolException(
+                LanErrorCode.timeout,
+                'The sender disconnected while waiting for the offer review.',
+                retryable: true,
+              );
+            } on TimeoutException {
+              if (_offerDecision == decision) _offerDecision = null;
+              if (stale()) return false;
+              throw LanProtocolException(
+                LanErrorCode.timeout,
+                'The offer review timed out.',
+                retryable: true,
+              );
+            } catch (_) {
+              if (_offerDecision == decision) _offerDecision = null;
+              rethrow;
+            }
           },
           onProgress: (progress) {
-            if (_cancelled) return;
+            if (_cancelled || stale()) return;
             final fraction = progress.totalBytes == 0
                 ? 0.0
                 : progress.bytesReceived / progress.totalBytes;
@@ -604,7 +671,7 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
             // Trust is a convenience; never fail a completed transfer over it.
           }
         }
-        if (_cancelled) return;
+        if (_cancelled || stale()) return;
         state = state.copyWith(
           phase: NearbyReceivePhase.completed,
           progress: 1,
@@ -622,6 +689,8 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
         return;
       }
     } catch (e) {
+      if (stale()) return;
+      debugPrint('LAN receiver: session error: $e');
       if (_declinedOffer) {
         _declinedOffer = false;
         restart = true;
@@ -637,18 +706,34 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
           );
         }
       }
+      if (restart) {
+        // Leave the offer/pairing phase before the async teardown so a
+        // pending request dialog closes immediately.
+        state = NearbyReceiveState(
+          phase: NearbyReceivePhase.starting,
+          deviceName: state.deviceName,
+          connectionAddress: state.connectionAddress,
+          errorMessage: restartNotice,
+        );
+      }
     } finally {
-      _addressTimer?.cancel();
-      _addressTimer = null;
-      await _channel?.close();
-      _channel = null;
-      await foreground.stop();
-      await _stopAdvertising();
-      final shouldRestart = restart || _restartAfterCancel;
-      _restartAfterCancel = false;
-      _started = false;
-      if (shouldRestart && ref.read(nearbyVisibilityProvider)) {
-        unawaited(start(notice: restartNotice));
+      if (!stale()) {
+        _addressTimer?.cancel();
+        _addressTimer = null;
+        final channel = _channel;
+        _channel = null;
+        final stopping = _stopAdvertising();
+        final foregroundService = _foreground;
+        _foreground = null;
+        await channel?.close();
+        await stopping;
+        await foregroundService?.stop();
+        if (!stale()) {
+          _started = false;
+          if (restart && ref.read(nearbyVisibilityProvider)) {
+            unawaited(start(notice: restartNotice));
+          }
+        }
       }
     }
   }
@@ -710,26 +795,36 @@ class NearbyReceiveNotifier extends Notifier<NearbyReceiveState> {
   }
 
   Future<void> _stopAdvertising() async {
-    await _tcpDiscovery?.close();
+    final tcp = _tcpDiscovery;
     _tcpDiscovery = null;
-    await _discovery?.stop();
+    final discovery = _discovery;
     _discovery = null;
-    await _mdns?.stop();
+    final mdns = _mdns;
     _mdns = null;
-    await _server?.close();
+    final server = _server;
     _server = null;
+    await tcp?.close();
+    await discovery?.stop();
+    await mdns?.stop();
+    await server?.close();
   }
 
   Future<void> _shutdown() async {
+    // Invalidate any in-flight start/accept loop and detach every resource
+    // synchronously, so a new session can start while these close.
+    _sessionId++;
     _addressTimer?.cancel();
     _addressTimer = null;
-    await _channel?.close();
+    final channel = _channel;
     _channel = null;
-    await _stopAdvertising();
-    await _foreground?.stop();
+    final foreground = _foreground;
     _foreground = null;
+    final stopping = _stopAdvertising();
     _peerKey = null;
     _started = false;
+    await channel?.close();
+    await stopping;
+    await foreground?.stop();
   }
 
   String _message(Object error) {

@@ -25,9 +25,10 @@ class FakeNearbyReceiveNotifier extends NearbyReceiveNotifier {
   }
 
   @override
-  void acceptOffer() {
+  bool acceptOffer() {
     accepts++;
     state = state.copyWith(phase: NearbyReceivePhase.transferring);
+    return true;
   }
 }
 

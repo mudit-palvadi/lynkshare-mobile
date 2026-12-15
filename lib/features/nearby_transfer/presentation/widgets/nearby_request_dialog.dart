@@ -27,13 +27,15 @@ class _NearbyRequestDialogState extends ConsumerState<NearbyRequestDialog> {
   }
 
   void _acceptOffer() {
-    ref.read(nearbyReceiveProvider.notifier).acceptOffer();
+    final accepted = ref.read(nearbyReceiveProvider.notifier).acceptOffer();
     _close();
+    if (!accepted) return;
     // Let the dialog leave the stack before pushing the progress screen, so a
     // late phase notification cannot pop the wrong route.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.router.push('/nearby-receive');
     });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   @override
