@@ -341,8 +341,9 @@ class _Offer extends ConsumerWidget {
         ),
         const SizedBox(height: 24),
         ElevatedButton(
-          onPressed: () =>
-              ref.read(nearbyReceiveProvider.notifier).acceptOffer(),
+          onPressed: () {
+            ref.read(nearbyReceiveProvider.notifier).acceptOffer();
+          },
           child: const Text('Accept transfer'),
         ),
         const SizedBox(height: 10),

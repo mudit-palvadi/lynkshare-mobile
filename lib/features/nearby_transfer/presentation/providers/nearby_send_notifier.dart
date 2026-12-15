@@ -443,11 +443,20 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
       } catch (_) {}
       if (_cancelled) return;
       NearbyPeer? target;
-      for (final peer in state.peers) {
-        if (peer.id == previous.id) {
-          target = peer;
-          break;
+      NearbyPeer? findTarget() {
+        for (final peer in state.peers) {
+          if (peer.id == previous.id) return peer;
         }
+        return null;
+      }
+
+      target = findTarget();
+      if (target == null) {
+        // On a hotspot, UDP and mDNS can be blocked while TCP discovery
+        // works. Resume must use the same TCP fallback as the first scan.
+        await _probeTcpDiscovery();
+        if (_cancelled) return;
+        target = findTarget();
       }
       if (target == null) {
         throw LanProtocolException(
@@ -630,6 +639,7 @@ class NearbySendNotifier extends Notifier<NearbySendState> {
 
   void _handleTransferError(Object error) {
     if (_cancelled) return;
+    debugPrint('LAN sender: transfer error: $error');
     if (_codeRejected) {
       state = NearbySendState(
         phase: NearbySendPhase.picked,
